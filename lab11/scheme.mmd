@@ -1,6 +1,6 @@
 flowchart TB
     Client["Клиент"] --> DNS["Route 53 · health-aware DNS"]
-    DNS --> CDN["CloudFront · статические версии"]
+    DNS --> CDN["CloudFront · только статика"]
     DNS --> LA
     DNS --> LB
     subgraph East["us-east-1 · 10.250.0.0/16"]
@@ -43,23 +43,27 @@ flowchart TB
         W1 --> DA
         W2 --> DA
         W3 --> DA
-        SA[("S3: версии статики, base backup, WAL")]
-        P1 -.-> SA
+        SA[("S3: статика и медиа")]
+        BA[("S3: base backup и WAL")]
+        P1 -.-> BA
     end
     subgraph West["us-west-2 · 10.251.0.0/16"]
         LB["Public ALB"]
         IB["Internal ALB · VPN"]
         IGWB["IGW"]
         subgraph B1["AZ-1 · public/private/data"]
-            M1["NAT / Web+API"]
+            M1["Web + API standby · private"]
+            NN1["NAT-1 · public"]
             Q1[("PG async standby")]
         end
         subgraph B2["AZ-2 · public/private/data"]
-            M2["NAT / Web+API"]
+            M2["Web + API standby · private"]
+            NN2["NAT-2 · public"]
             Q2[("PG local standby")]
         end
         subgraph B3["AZ-3 · public/private/data"]
-            M3["NAT / Web+API"]
+            M3["Web + API standby · private"]
+            NN3["NAT-3 · public"]
             Q3[("PG candidate")]
         end
         LB --> M1
@@ -68,9 +72,12 @@ flowchart TB
         IB --> M1
         IB --> M2
         IB --> M3
-        M1 -.-> IGWB
-        M2 -.-> IGWB
-        M3 -.-> IGWB
+        M1 -.-> NN1
+        M2 -.-> NN2
+        M3 -.-> NN3
+        NN1 --> IGWB
+        NN2 --> IGWB
+        NN3 --> IGWB
         M1 --> Q1
         M2 --> Q1
         M3 --> Q1
@@ -80,14 +87,16 @@ flowchart TB
         M1 --> DB
         M2 --> DB
         M3 --> DB
-        SB[("S3: статика и копии резервов")]
-        SB -.-> Q1
+        SB[("S3: статика и медиа")]
+        BB[("S3: резервные копии в другом аккаунте")]
+        BB -.-> Q1
     end
     P1 -->|"async WAL · private inter-region"| Q1
     SA -->|CRR| SB
+    BA -->|CRR| BB
     DA -.->|"копии / переиндексация"| DB
     CDN --> SA
     CDN --> SB
-    ARC["Контроллер выбора writer · quorum / fencing"] -.-> P1
+    ARC["HA-координатор · кворум и fencing"] -.-> P1
     ARC -.-> Q1
     ARC -.-> DNS

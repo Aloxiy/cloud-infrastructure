@@ -1,235 +1,206 @@
-# Лабораторная работа №3. Маршрутизация и связность «ТехноМаркет»
+# ЛР №3. Сетевая архитектура «ТехноМаркет»
 
-В ЛР №1 определены компоненты будущего магазина и сетевые границы. Здесь проверяю, как конкретные запросы проходят через сеть, что происходит при отказе шлюза и какие правила допускают связь сервисов. Это уточнение существующей VPC, а не вторая сеть. Мониторинг Orders из ЛР №2 рассматриваю как локальный учебный стенд; конфигурация AWS остаётся проектной.
+Сеть уже выбрана в ЛР №1. Сейчас задача — проверить, что приём заказа, платёжный callback и доступ менеджера идут к нужным компонентам, а при отказе одного NAT другая зона не теряет связь. Это проектная проверка; AWS-ресурсы не разворачивались. HTTP-стенд Orders из ЛР №2 используется отдельно от production-схемы.
 
-## 1. Обоснование CIDR и распределение адресов
+## 1. CIDR и подсети
 
-Сохраняю `10.250.0.0/16` в регионе us-east-1, три AZ A/B/C. Девять подсетей /20 обслуживают public, private, data. Маска /20 оставляет 12 бит под адрес хоста: 4096 адресов на блок, в AWS обычно 4091 доступен для ресурсов. Подсети начинаются с кратных 16 значений третьего октета: 0, 16, 32, 48, 64, 80, 96, 112, 128. Они целиком входят в /16; следующий свободный блок начинается с 144. В /16 помещается 16 блоков /20, из них 9 заняты, 7 остаются.
+VPC 10.250.0.0/16, AWS us-east-1. Маска /20 даёт 4096 адресов на подсеть, из которых в AWS 4091 доступны ресурсам. 9 блоков занимают 36 864 адреса; свободно 28 672. Следующий незанятый блок — 10.250.144.0/20. Офис 10.10.0.0/16, VPN 10.67.0.0/24 и резервная VPC 10.251.0.0/16 не пересекаются с основной в рамках допущений ЛР №1.
 
-| Сеть | Диапазон | Проверка |
-|---|---|---|
-| Primary VPC | 10.250.0.0 — 10.250.255.255 | Текущая сеть |
-| Офис (учебное допущение) | 10.10.0.0/16 | Нет пересечения |
-| VPN сотрудников | 10.67.0.0/24 | Нет пересечения |
-| Резервный регион | 10.251.0.0/16 | Нет пересечения |
+| AZ | Public | Private | Data |
+|---|---|---|---|
+| A | 10.250.0.0/20 | 10.250.16.0/20 | 10.250.32.0/20 |
+| B | 10.250.48.0/20 | 10.250.64.0/20 | 10.250.80.0/20 |
+| C | 10.250.96.0/20 | 10.250.112.0/20 | 10.250.128.0/20 |
 
-Имена сетей и офис — допущения учебного проекта, не результаты обследования компании. При реальном подключении проверил бы CIDR в IPAM перед созданием BGP-маршрутов.
+В public — узлы Public ALB и NAT. В private — Web, Gateway, прикладные и внутренние админ-сервисы. В data — PostgreSQL, Redis, Kafka, Elasticsearch и внутреннее объектное хранилище. Для Kafka и PostgreSQL сетевой доступ не означает возможность произвольной записи: авторизация и выбор активного primary решаются отдельно.
 
-## 2. Подсети и таблицы маршрутизации
+## 2. Маршрутизация
 
-| AZ | Подсеть | CIDR | Тип | Default route |
-|---|---|---|---|---|
-| A | public-a | 10.250.0.0/20 | public | igw |
-| A | private-a | 10.250.16.0/20 | private | nat-a |
-| A | data-a | 10.250.32.0/20 | data | nat-a |
-| B | public-b | 10.250.48.0/20 | public | igw |
-| B | private-b | 10.250.64.0/20 | private | nat-b |
-| B | data-b | 10.250.80.0/20 | data | nat-b |
-| C | public-c | 10.250.96.0/20 | public | igw |
-| C | private-c | 10.250.112.0/20 | private | nat-c |
-| C | data-c | 10.250.128.0/20 | data | nat-c |
-
-Чтобы не опираться на неявное поведение маршрутизатора, задаю следующую модель:
-
-| Таблица | Ассоциация | Адрес назначения | Target |
+| Route table | Ассоциация | Назначение | Target |
 |---|---|---|---|
 | rt-public | все public | 10.250.0.0/16 | local |
-| rt-public | все public | 0.0.0.0/0 | igw |
-| rt-private-a / rt-data-a | private-a / data-a | 10.250.0.0/16 | local |
-| rt-private-a / rt-data-a | private-a / data-a | S3 provider prefix list | vpce-s3 |
-| rt-private-a / rt-data-a | private-a / data-a | 0.0.0.0/0 | nat-a |
-| rt-private-b / rt-data-b | private-b / data-b | 10.250.0.0/16 | local |
-| rt-private-b / rt-data-b | private-b / data-b | S3 provider prefix list | vpce-s3 |
-| rt-private-b / rt-data-b | private-b / data-b | 0.0.0.0/0 | nat-b |
-| rt-private-c / rt-data-c | private-c / data-c | 10.250.0.0/16 | local |
-| rt-private-c / rt-data-c | private-c / data-c | S3 provider prefix list | vpce-s3 |
-| rt-private-c / rt-data-c | private-c / data-c | 0.0.0.0/0 | nat-c |
+| rt-public | все public | 0.0.0.0/0 | IGW |
+| rt-private-a / rt-data-a | private-a/data-a | 10.250.0.0/16 | local |
+| те же | private-a/data-a | S3 prefix list | S3 gateway endpoint |
+| те же | private-a/data-a | 0.0.0.0/0 | NAT-A |
+| rt-private-b / rt-data-b | private-b/data-b | 10.250.0.0/16 | local |
+| те же | private-b/data-b | S3 prefix list | S3 gateway endpoint |
+| те же | private-b/data-b | 0.0.0.0/0 | NAT-B |
+| rt-private-c / rt-data-c | private-c/data-c | 10.250.0.0/16 | local |
+| те же | private-c/data-c | S3 prefix list | S3 gateway endpoint |
+| те же | private-c/data-c | 0.0.0.0/0 | NAT-C |
 
-Для внутреннего ALB/приложений, которым требуется связь с офисом, дополнительно добавляется специфичный маршрут офисного/VPN-префикса к соответствующему virtual/transit gateway, согласованный с обратным маршрутом; публичный default route при этом не меняется.
+В таблицы внутренних ресурсов при необходимости добавляются более специфичные офисные/VPN-маршруты к virtual/transit gateway с согласованным обратным путём. Маршрут S3 ведёт запросы к Amazon S3 через AWS, а HTTPS к внешнему платёжному API использует NAT своей зоны; локальный трафик между зонами остаётся в VPC. Interface endpoints Secrets Manager/ECR — отдельные private IP/DNS, а не замена default route.
 
-Маршрут к S3 более специфичен, поэтому backup передаётся через gateway endpoint, а вызов платёжной системы по HTTPS через свой NAT. Локальный маршрут позволяет связываться между зонами, но не выдаёт разрешения SG. Interface endpoints к AWS Secrets Manager/ECR при необходимости используют интерфейсы с private DNS и собственными SG; это не универсальный default route.
+## 3. Схема и потоки
 
-## 3. Схема и путь запросов
+Полная схема подсетей и шлюзов — [ЛР №1](../lab1/report.md#3-схема-сети). Ниже детализация связей для Orders, Payments и Backoffice. Все три public/private/data-группы в схеме распределены по зонам A, B, C, как в таблице.
 
 ```mermaid
 flowchart LR
-    C["Покупатель"]
-    F["Платёжный провайдер"]
-    O["Сотрудник · VPN"]
-    C -->|"443"| I["IGW"]
-    F -->|"webhook HTTPS"| I
-    subgraph V["VPC 10.250.0.0/16"]
-      direction TB
-      AL["Public ALB · public A/B/C"]
-      IL["Internal ALB · private A/B/C"]
-      subgraph A["AZ A"]
-        PA["Public 10.250.0.0/20 · NAT A"]
-        WA["Private 10.250.16.0/20 · Web/API"]
-        DA["Data 10.250.32.0/20 · PG primary"]
-        WA -. "выход" .-> PA
-        DA -. "выход" .-> PA
-        WA --> DA
+    customer["Браузер покупателя"] --> igw["IGW"]
+    bank["Платёжный webhook"] --> igw
+    manager["Менеджер через VPN"] --> internal
+    subgraph vpc["VPC 10.250.0.0/16"]
+      subgraph public["Public A/B/C"]
+        alb["ALB · host/path"]
+        natA["NAT-A"]
+        natB["NAT-B"]
+        natC["NAT-C"]
       end
-      subgraph B["AZ B"]
-        PB["Public 10.250.48.0/20 · NAT B"]
-        WB["Private 10.250.64.0/20 · Web/API"]
-        DB["Data 10.250.80.0/20 · PG sync"]
-        WB -. "выход" .-> PB
-        DB -. "выход" .-> PB
-        WB --> DB
+      subgraph private["Private A/B/C"]
+        web["Web ×3"]
+        gateway["API Gateway ×3"]
+        orders["Orders ×3"]
+        payment["Payments ×3"]
+        internal["Internal ALB"]
+        ops["Admin / Backoffice"]
       end
-      subgraph D["AZ C"]
-        PC["Public 10.250.96.0/20 · NAT C"]
-        WC["Private 10.250.112.0/20 · Web/API"]
-        DC["Data 10.250.128.0/20 · PG read"]
-        WC -. "выход" .-> PC
-        DC -. "выход" .-> PC
-        WC --> DC
+      subgraph data["Data A/B/C"]
+        pgA["PG-A · writer"]
+        pgB["PG-B · sync standby"]
+        pgC["PG-C · async replica"]
+        kafka["Kafka · 3 AZ"]
+        ep["S3 endpoint"]
       end
-      AL --> WA
-      AL --> WB
-      AL --> WC
-      IL --> WA
-      IL --> WB
-      IL --> WC
-      DA -->|"WAL sync"| DB
-      DA -->|"WAL async"| DC
-      S["S3 gateway endpoint"]
-      DA -.-> S
-      DB -.-> S
-      DC -.-> S
+      alb -->|30| web
+      alb -->|20/21| gateway
+      alb -->|10| payment
+      gateway --> orders
+      gateway --> payment
+      internal --> ops
+      orders -->|5432 writer| pgA
+      payment -->|payment status| orders
+      orders --> kafka
+      pgA -->|sync| pgB
+      pgA -->|async| pgC
+      pgA -. backups .-> ep
+      payment -. egress via own AZ .-> natA
+      payment -. egress via own AZ .-> natB
+      payment -. egress via own AZ .-> natC
     end
-    I --> AL
-    PA --> I
-    PB --> I
-    PC --> I
-    O --> IL
-    S --> BAK["Amazon S3 backups"]
+    igw --> alb
+    natA --> igw
+    natB --> igw
+    natC --> igw
+    ep --> s3["S3 backups"]
+    igw --> ext["API платёжного провайдера"]
 ```
 
-[Отдельная схема](scheme/network.mmd).
+[Файл схемы](scheme/network.mmd).
 
-Условная трассировка заказа:
+Пример заказа: браузер → IGW → ALB → API Gateway → Orders → активный PG writer. Платёжный webhook приходит на выделенную target group Payments; сервис проверяет подпись и идемпотентность. Orders публикует событие, которое забирает Notification. Backoffice доступен через Internal ALB по VPN. Порты PostgreSQL и брокера не публикуются.
 
-1. Браузер разрешает домен, соединяется по HTTPS с Public ALB. Балансировщик выбирает доступный Web или Gateway в private.
-2. Gateway пересылает запрос Orders внутри VPC; Orders работает с текущим primary PostgreSQL по 5432. Для записи нельзя использовать произвольную read-replica.
-3. Внешняя платёжная система соединяется с отдельным webhook через Public ALB. Payments проверяет подпись и идентификатор события, после чего передаёт результат Orders.
-4. Служебная телеметрия и обновления уходят по NAT/endpoint. Порт мониторинга не является публичным пользовательским портом.
+Для статики предусмотрено отдельное объектное хранилище и CDN (в ЛР №5). Например, изображение с версией в имени можно кэшировать долго. Для цен каталога — короткий согласованный TTL (условно 60 с), для истории заказа и платежей — Cache-Control: no-store.
 
-## 4. Балансировщики и проверка правил
+## 4. Балансировщики
 
-В первой лабораторной были предусмотрены Public ALB и Internal ALB. Для совместимости с маршрутами задания и заглушкой Orders из ЛР №2 детализация включает как `/api/v1/*`, так и более общий `/api/*` и legacy `/orders/*`; API Gateway может преобразовать путь к внутренним сервисам. Адреса доменов условные.
+Public ALB и Internal ALB работают на L7: обработка по домену и пути. На 80 — только redirect к HTTPS 443; production target groups используют HTTPS на своих портах. Имена доменов учебные. Для Web и Payments беру Round Robin, для Gateway и Admin — Least Outstanding Requests. Это название алгоритма AWS ALB, учитывающего незавершённые запросы.
 
-| Приоритет | ALB | Условие | Цель | Health check | Алгоритм |
-|---|---|---|---|---|---|---|
-| 10 | Public | api.technomarket.ru + /api/v1/payments/webhook/* | Payments:8000 | /payments/health | Round Robin |
-| 20 | Public | technomarket.ru или api.technomarket.ru + /api/* либо /orders/* | Gateway:8000 | /api-gateway/ready | Least Outstanding Requests |
-| 30 | Public | technomarket.ru + /* | Web:3000 | / | Round Robin |
-| 10 | Internal | admin.technomarket.ru + /api/v1/* | Admin:8000 | /health | Least Outstanding Requests |
-| 20 | Internal | admin.technomarket.ru + /* | Backoffice:8080 | /health | Round Robin |
-| default | оба | иное сочетание хоста/пути | фиксированный HTTP 404 | — | — |
-
-ALB L7 анализирует HTTP host/path; NLB L4 работает с IP/портами и TCP-потоками, поэтому для маршрутизации каталога и заказов по URL не подходит. На ALB port 80 перенаправляет на 443. Для всех групп интервал 10 с, timeout 3 с, healthy threshold 2 и unhealthy threshold 3, HTTP 200. Между первой ошибкой и переводом в unhealthy проходит несколько интервалов; точное время зависит от фаз проверки. Для нескольких длительных API-запросов выбираю реальный алгоритм AWS ALB Least Outstanding Requests. Короткие запросы к Web равномерно распределяются Round Robin. Для WebSocket ALB сохраняет соединение с выбранной целью. При плановом исключении нужен deregistration delay и переподключение клиентов.
-
-Если нужен TCP-прокси только для read-only PG, возможен внутренний NLB 5432 с корректным health check роли реплики. Одной TCP-проверки недостаточно для выбора write-primary: открытый TCP порт не означает, что узел готов принять запись. Поэтому NLB для primary здесь не предусматривается.
-
-### Табличная проверка маршрутов
-
-Сверка с вышеприведёнными правилами (не реальное HTTP-тестирование):
-
-| Входные данные | Ожидаемая группа | Почему |
-|---|---|---|
-| technomarket.ru / | Web | совпадает 30 |
-| technomarket.ru /img/tv.webp | Web | совпадает 30; статика далее выносится в S3/CDN |
-| technomarket.ru /api/catalog | Gateway | 20 срабатывает раньше 30 |
-| api.technomarket.ru /api/v1/orders/42 | Gateway | 20 |
-| technomarket.ru /orders/42 | Gateway | 20, совместимость по заданию |
-| api.technomarket.ru /api/v1/payments/webhook/event | Payments | 10 раньше 20 |
-| api.technomarket.ru /api/v1/ws | Gateway | 20 |
-| admin.technomarket.ru /api/v1/orders (из VPN) | Admin | Internal ALB 10, доступ разрешён VPN |
-| admin.technomarket.ru из Интернет | нет маршрута к Internal ALB | внутренняя точка входа |
-| неизвестный host | HTTP 404 | default |
-
-Для CDN впоследствии выделяется статика из S3 (ЛР №5). Для файлов с версионированным именем допускается длительное кэширование; динамические персональные заказы и платёжные ответы маркируются `Cache-Control: no-store` или обслуживаются без кэша. Для общего каталога можно согласовать короткий TTL 60 с и обновление при изменении цены; это проектное решение, не требование CDN.
-
-## 5. Связность и резервирование
-
-В public A/B/C находятся узлы ALB и три public NAT Gateway с EIP. IGW прикреплён к VPC; отдельный IGW на каждую зону не нужен. NAT-A, NAT-B, NAT-C обслуживают свои зоны: private и data могут инициировать исходящие IPv4-соединения, а обратные пакеты проходят через таблицу состояний NAT. Новый входящий поток невозможен только по факту NAT.
-
-On-premises: основная BGP-связь Direct Connect через первый граничный маршрутизатор, резервная Site-to-Site VPN через второй маршрутизатор и независимый интернет-канал (оба туннеля VPN). Отказ основного маршрута ведёт к его отзыву и выбору резервного пути; после восстановления нужен контроль согласованности маршрутов. Для внутренних сервисов проверяются оба направления, а не только ping из офиса.
-
-| Отказ | Ожидаемое действие и ограничение |
-|---|---|
-| Web в A недоступен | ALB исключает цель после health checks; B/C обслуживают при наличии capacity |
-| NAT-A недоступен при работающей A | Из A не идут внешние обращения, B/C работают; после проверки допускается временный redirect default route на NAT-B; endpoint S3 остаётся независимым |
-| AZ-A потеряна полностью | ALB оставляет реплики B/C; PG standby может быть продвинут после fencing старого primary; потеря зонального NAT не влияет на B/C |
-| Direct Connect потерян | Офисный трафик идёт через VPN при правильных BGP/обратных маршрутах; мониторинг уведомляет об отказе |
-| Нет здоровых target во всех AZ | ALB fail-open возможен; отдельная проверка health, 503 и аварийный алерт |
-
-Эти сценарии логически проверяют точки зависимости, но не доказывают измеренный RTO; для этого нужны настоящие испытания, а модель отказов рассматривается в ЛР №11.
-
-## 6. Безопасность и журналирование
-
-В отличие от предыдущего общего описания, здесь проверяю согласованность нескольких конкретных сетевых соединений. Общая матрица групп находится в [ЛР №1, раздел 6](../lab1/report.md#6-безопасность).
-
-| Отправитель | Получатель | TCP/порт | Inbound на цели | Outbound у отправителя |
+| Приоритет | ALB | Host | Path | Target |
 |---|---|---|---|---|
-| Пользователь | sg-public-alb | 443 | Internet | — |
-| sg-public-alb | sg-web | 3000 | public-alb | web 3000 |
-| sg-public-alb | sg-api-gateway | 8000 | public-alb | api-gateway 8000 |
-| sg-public-alb | sg-payments | 8000 | public-alb | payments 8000 |
-| sg-api-gateway | sg-orders | 8000 | api-gateway | orders 8000 |
-| sg-api-gateway | sg-payments | 8000 | api-gateway | payments 8000 |
-| sg-orders | sg-payments | 8000 | orders | payments 8000 |
-| sg-payments | sg-orders | 8000 | payments | orders 8000 |
-| sg-orders | sg-db | 5432 | orders | db 5432 |
-| sg-db | sg-db | 5432 | sg-db | sg-db 5432 |
-| sg-internal-alb | sg-admin | 8000 | internal-alb | admin 8000 |
-| sg-admin | sg-orders | 8000 | admin | orders 8000 |
-| sg-media | sg-minio | 9000 | media | minio 9000 |
-| sg-payments | Внешний API банка | 443 | по правилам партнёра | разрешённый внешний адрес, NAT |
+| 10 | Public | api.technomarket.ru | /api/v1/payments/webhook, /api/v1/payments/webhook/* | Payments 8000 |
+| 11 | Public | technomarket.ru | эти же два пути | 404 |
+| 20 | Public | technomarket.ru, api.technomarket.ru | /api/*, /orders/* | Gateway 8000 |
+| 21 | Public | оба публичных домена | /api, /orders | Gateway 8000 |
+| 30 | Public | technomarket.ru | /* | Web 3000 |
+| 10 | Internal | admin.technomarket.ru | /api/v1, /api/v1/* | Admin 8000 |
+| 20 | Internal | admin.technomarket.ru | /* | Backoffice 8080 |
+| default | оба | иначе | — | 404 |
 
-Остальные необходимые backend-группы (User, Catalog и др.) подключаются к базе только в соответствии со своими задачами. Пользователям, ALB и самому Gateway прямой доступ на 5432 не требуется; доступ сервису заказов разрешён. SG stateful, поэтому ответное соединение не описывается как новый inbound. На NAT Gateway нельзя назначить Security Group AWS; для него используются правила ресурса-инициатора, маршрут и NACL. NACL разрешают необходимые внутренние потоки и обратный трафик на эфемерных портах, затем запрещают лишнее.
+Webhook проверяется раньше общего API. Запрос /orders или /orders/* теперь тоже направляется в Gateway; /api/v1/ws проходит по правилу 20. Остальное на витринном домене — Web.
 
-Примеры проверки по модели:
+| Target group | Health check (HTTP 200) | Алгоритм |
+|---|---|---|
+| Web | GET / | Round Robin |
+| Gateway | GET /api-gateway/ready | Least Outstanding Requests |
+| Payments | GET /payments/health | Round Robin |
+| Admin | GET /health | Least Outstanding Requests |
+| Backoffice | GET /health | Round Robin |
 
-| Попытка | Результат |
+Interval 10 с, timeout 3 с, healthy threshold 2, unhealthy threshold 3 для всех. Если одна цель недоступна, после трёх неуспешных проверок ALB исключает её при наличии здоровых целей. При отказе всех целей возможен fail-open, поэтому предусматривается алерт. Для сырого TCP NLB подходит лучше ALB, например для пула read-only PostgreSQL после проверки роли. В текущей схеме write-primary выбирается механизмом failover и логическим адресом, обычный NLB не используется.
+
+### Проверка таблиц
+
+Для проверки арифметики адресов, изоляции зональных маршрутов и приоритетов написал небольшую модель [verify-network.mjs](verify-network.mjs). Она не вызывает AWS: проверяет значения из таблиц и выбирает первый подходящий host/path.
+
+```bash
+node verify-network.mjs
+```
+
+Модель была выполнена, [результат](network-results.json): **34/34 проверок прошли**. Проверены непересечение CIDR, принадлежность подсетей к VPC, число свободных адресов, выход каждой из девяти подсетей, маршрут S3 из private/data, приоритет webhook и обычных запросов. Примеры:
+
+| Вход | Цель | Результат модели |
+|---|---|---|
+| technomarket.ru /img/tv.webp | Web | PASS |
+| technomarket.ru /api/catalog | Gateway | PASS |
+| technomarket.ru /orders | Gateway | PASS |
+| api.technomarket.ru /api/v1/payments/webhook/event | Payments | PASS |
+| technomarket.ru /api/v1/payments/webhook/event | 404 | PASS |
+| api.technomarket.ru /api/v1/ws | Gateway | PASS |
+| Публичный запрос к admin.technomarket.ru | 404 | PASS |
+
+Это результат проверки заданной статической модели, не сетевой тест в реальном VPC.
+
+## 5. Связность и отказоустойчивость
+
+IGW один на VPC. У каждого NAT своя Elastic IP; A, B и C не разделяют один зональный шлюз. Для приватных ресурсов входящий поток извне не может начаться через NAT. При отказе зоны B приложение в A/C использует их шлюзы. При отказе только NAT-B можно вручную обновить default surviving подсети на NAT-A или NAT-C после диагностики; такой путь временный.
+
+Условный офис связан через Direct Connect, резервный путь — Site-to-Site VPN с двумя туннелями и независимым роутером/интернет-каналом. BGP получает основной и резервный маршруты; при отзыве основного выбирает доступный резерв. Внутренний ALB принимает административный трафик из VPN 10.67.0.0/24, публичный DNS не выдаёт его за внешний вход.
+
+| Отказ | Что проверять |
 |---|---|
-| Internet → PostgreSQL 5432 | Нет публичного IP/маршрута и SG не даёт вход |
-| Web → PostgreSQL напрямую 5432 | SG запрещает |
-| Orders → PostgreSQL 5432 | Разрешено обеими SG; DNS/маршрут должны указывать primary |
-| Случайная VM → Payments 8000 | Запрещено, если её SG отсутствует в списке |
-| Orders → Payments 8000 | Разрешено |
-| Клиент Internet → private через NAT | Не является ответным потоком: не проходит |
+| Один Web в A | ALB исключает его; клиенты попадают в B/C |
+| NAT-A, но сама зона A жива | Egress A недоступен; S3 endpoint и NAT B/C остаются независимыми |
+| AZ-A с PostgreSQL primary | Проверить fencing старого writer, состояние sync standby и смену логического адреса PG перед восстановлением записи |
+| Direct Connect | Доступность внутренней сети и обратных маршрутов через VPN |
 
-VPC Flow Logs проектируются для всей VPC с `ALL` (ACCEPT и REJECT), CloudWatch Logs, условное хранение 30 дней. Чтобы проверить причину недоступности Orders к БД, выбираю запись по портам, адресам, ENI и действию. REJECT повод проверить SG/NACL, не автоматический диагноз; не все виды трафика попадают в Flow Logs. Пример нежелательной активности — необычно большой исходящий объём из data или серия обращений к 5432 от непривычных адресов. Необходимо сопоставление с журналами приложения. Поскольку лабораторная проектная, журналы и скриншоты не имитируются.
+Фактические времена переключения и потери заказов не измерялись в облаке. План DR и модель времени восстановления относятся к ЛР №11.
 
-## 7. Выводы и контрольный список
+## 6. Безопасность и Flow Logs
 
-Проверка по маршрутам показала, почему одного факта размещения сервисов в VPC недостаточно: важны приоритеты ALB, направления SG и отдельные NAT. Развёртывание возможно на основе первой схемы без изменений IP-адресов. Платёжный webhook не попадает в общее API, а прямой доступ к базе закрыт.
+Ниже выборочные пары правил, полная матрица SG сохранена в [ЛР №1](../lab1/report.md#6-security-groups-и-журналирование).
 
-- [x] CIDR /16 и девять /20 в трёх AZ, допущения о связанных сетях описаны.
-- [x] Таблицы маршрутизации, IGW, NAT каждой зоны, S3 endpoint.
-- [x] L7/L4, health checks, приоритеты правил и проверка примеров.
-- [x] Ограничения БД, SG/NACL и Flow Logs предусмотрены.
-- [x] Direct Connect и резерв VPN, сценарии отказов и схема.
-- [ ] Реальный AWS-деплой и измерение недоступности не выполнялись в формате проекта.
+| Отправитель → цель | TCP | Проверка допуска |
+|---|---|---|
+| Интернет → Public ALB | 443 | allow на ALB |
+| Public ALB → Web | 3000 | allow web только от ALB |
+| Public ALB → Gateway и Payments | 8000 | соответствующие входы и исходы |
+| Gateway → Orders; Gateway → Payments | 8000 | источник Gateway в SG целей |
+| Orders ↔ Payments | 8000 | обе стороны допускают необходимые запросы |
+| Orders → PostgreSQL | 5432 | db разрешает нужную backend SG |
+| PostgreSQL → standby | 5432 | self-reference sg-db для реплик |
+| Internal ALB → Admin/Backoffice | 8000 / 8080 | админ-трафик |
+| Admin → Orders | 8000 | явно разрешено |
+| Internet или Web → PostgreSQL | 5432 | нет разрешения, у БД нет публичного IP |
+
+NAT Gateway AWS не принимает SG. На инициаторах задаются необходимые outbound правила, в route tables — NAT соответствующей AZ, в NACL — пропуск разрешённого трафика и возвратных ephemeral ports перед deny. Учитываются обе стороны соединений: SG stateful, NACL stateless.
+
+Flow Logs — проектом для всей VPC, ALL (ACCEPT и REJECT), CloudWatch Logs. Для проблемы с заказом сначала смотрю потоки между Orders и PG на 5432: адреса, ENI, действие, время. Если есть REJECT — проверяю SG/NACL; если поток разрешён, проверяю DB auth, подключение и логи приложения. Flow Logs не содержат payload и не являются доказательством конкретной причины.
+
+## 7. Выводы
+
+В ЛР №3 сохранилась исходная сеть, но таблица маршрутов стала проверяемой. Платёжный callback направляется в Payments раньше общего API; запрос к базе возможен из разрешённых прикладных сервисов, а исходящий трафик зоны идёт через свой NAT.
+
+- [x] CIDR и 3 × 3 подсети, route tables, IGW/NAT, S3 endpoint.
+- [x] ALB L7, health checks, NLB рассмотрен для TCP.
+- [x] Раздельный доступ к API, базе, админке; предусмотрены Flow Logs.
+- [x] Direct Connect/VPN и схема; статическая модель проверена.
+- [ ] Реальные AWS-ресурсы не создавались и не тестировались.
 
 ## Контрольные вопросы
 
-1. VLAN маркирует кадры L2 12-битным идентификатором, VXLAN использует инкапсуляцию L2 в IP/UDP и 24-битный VNI; overlay масштабируется поверх L3 без ограничений одного L2-домена.
-2. ALB для HTTP-содержимого (gRPC HTTP/2 с корректной конфигурацией target group и WebSocket Upgrade), NLB для транспорта TCP, когда не нужна маршрутизация по HTTP.
-3. Без Cache-Control применяется политика кэша CDN; неверный TTL приводит к устаревшим ценам или лишней нагрузке. Для персональных заказов кэширование выключается.
-4. Для выбранной зональной схемы три NAT Gateway, чтобы не зависеть от одной AZ и не гнать штатный egress через другую зону.
-5. SG применяется к сетевому интерфейсу и учитывает состояние соединения, NACL к подсети работает независимо для запросов и ответов, разрешает allow/deny.
-6. БД не должна принимать прямой пользовательский трафик. Публичный IP + ошибочное правило SG создадут путь извне; в data с private адресами и SG нужных backend такой путь отсутствует.
-7. Flow Logs показывают направление, объём, порты, IP, интерфейс и результат доступа; помогают расследовать REJECT и аномалии, но не записывают SQL-запросы или содержимое сообщений.
+1. VXLAN растягивает L2 overlay над IP underlay (UDP, 24-битный VNI); VLAN ограничен 12-битным идентификатором.
+2. Для проверки URL/host, gRPC (HTTP/2) и WebSocket ALB подходит; NLB работает с TCP и не разделяет HTTP-методы по пути.
+3. Без Cache-Control зависит от политики CDN. Долгий TTL цены приводит к устаревшему каталогу, общий кэш персонального заказа — к риску раскрытия данных.
+4. Для выбранной зональной схемы три NAT — по одному на AZ; две зоны не зависят от третьей.
+5. SG stateful на ENI и только allow, NACL stateless на подсети с упорядоченным allow/deny.
+6. Базу не нужно публиковать в Internet; ошибка SG при наличии публичного IP создаст возможность прямого доступа.
+7. Flow Logs дают метаданные сетевого трафика для диагностики отказов и аномалий, но не SQL и не содержимое пакетов.
 
 ## Источники
 
-- [Официальная методичка №3](https://github.com/KeladKaal/cloud-infrastructure/blob/main-rus/lecture-3-cloud-networking/lab.md)
-- [AWS route table options](https://docs.aws.amazon.com/vpc/latest/userguide/route-table-options.html)
-- [AWS ALB rules](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/listener-rules.html)
-- [AWS target group algorithms](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-target-group-attributes.html)
-- [AWS NAT gateway basics](https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateway-basics.html)
-- [AWS Flow Logs](https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs.html)
+- [Методичка ЛР3](https://github.com/KeladKaal/cloud-infrastructure/blob/main-rus/lecture-3-cloud-networking/lab.md).
+- [AWS — route tables](https://docs.aws.amazon.com/vpc/latest/userguide/route-table-options.html), [NAT Gateway](https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateway-basics.html).
+- [ALB conditions](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/rule-condition-types.html), [target health checks](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html).
+- [SG rules](https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html), [Flow Logs](https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs.html).

@@ -1,204 +1,180 @@
-# Проектирование сети «ТехноМаркет»
+# ЛР №1. Облачная сеть «ТехноМаркет»
 
-В этой работе проектируется сеть для интернет-магазина. Облачные ресурсы не создавались. Архитектура ориентируется на AWS, поскольку именно его термины используются в задании. Целевой регион — us-east-1, три физически независимые зоны, обозначенные A, B, C (точные имена зон зависят от аккаунта).
+«ТехноМаркет» — интернет-магазин электроники. Покупатель должен оформить заказ даже при отказе одного веб-сервера, а менеджер — иметь доступ к заказам только через внутреннюю сеть. Для проекта выбрана AWS, регион us-east-1. Облачные ресурсы не создавались.
 
 ## 1. Обоснование CIDR
 
-Выбираю VPC `10.250.0.0/16`. Диапазон частный, содержит 65 536 адресов. Девять подсетей `/20` занимают 36 864 адреса; остаётся семь блоков `/20` (28 672 адреса). В AWS в каждой подсети /20 пять адресов зарезервированы провайдером, поэтому для ресурсов доступен 4091 адрес. Запас полезен для увеличения числа контейнеров и сетевых интерфейсов, хотя для одного магазина можно было бы взять меньшие подсети.
+VPC: `10.250.0.0/16`, 65 536 адресов. Деление на /20 даёт 16 блоков по 4096 адресов. Использую девять (по public, private и data в каждой из трёх AZ); остаются семь свободных блоков, или 28 672 адреса. В каждом /20 AWS резервирует пять адресов, доступны 4091. Для нынешнего магазина это запас; если появятся новые сервисы и дополнительные ENI контейнеров, не придётся перенумеровывать подсети.
 
-Поскольку реальная IPAM компании отсутствует, задаю учебное допущение: офисная сеть `10.10.0.0/16`, VPN сотрудников `10.67.0.0/24`; диапазоны не пересекаются с выбранной сетью. Для резервного региона оставляю `10.251.0.0/16`. Перед настоящим развёртыванием нужно сверить эти диапазоны с IPAM компании и связанными сетями.
+В учебном проекте считаю существующими офисную сеть `10.10.0.0/16` и административную VPN `10.67.0.0/24`. С выбранной VPC они не пересекаются. Под резервный регион оставляю `10.251.0.0/16`. В реальной компании эти диапазоны предварительно сверяются с IPAM.
 
-## 2. Таблица подсетей
+## 2. Подсети
 
-| AZ | Название | CIDR | Тип | Маршрут по умолчанию |
+| AZ | Подсеть | CIDR | Тип | Маршрут по умолчанию |
 |---|---|---|---|---|
-| A | public-a | `10.250.0.0/20` | public | IGW |
-| A | private-a | `10.250.16.0/20` | private | NAT-A |
-| A | data-a | `10.250.32.0/20` | data | NAT-A |
-| B | public-b | `10.250.48.0/20` | public | IGW |
-| B | private-b | `10.250.64.0/20` | private | NAT-B |
-| B | data-b | `10.250.80.0/20` | data | NAT-B |
-| C | public-c | `10.250.96.0/20` | public | IGW |
-| C | private-c | `10.250.112.0/20` | private | NAT-C |
-| C | data-c | `10.250.128.0/20` | data | NAT-C |
+| A | public-a | 10.250.0.0/20 | public | IGW |
+| A | private-a | 10.250.16.0/20 | private | NAT-A |
+| A | data-a | 10.250.32.0/20 | data | NAT-A |
+| B | public-b | 10.250.48.0/20 | public | IGW |
+| B | private-b | 10.250.64.0/20 | private | NAT-B |
+| B | data-b | 10.250.80.0/20 | data | NAT-B |
+| C | public-c | 10.250.96.0/20 | public | IGW |
+| C | private-c | 10.250.112.0/20 | private | NAT-C |
+| C | data-c | 10.250.128.0/20 | data | NAT-C |
 
-Все таблицы содержат системный маршрут `10.250.0.0/16 -> local`. В public лежат узлы внешнего ALB и NAT с Elastic IP, но не базы или серверы приложения. В private размещаются Web, API Gateway, прикладные сервисы и Internal ALB; в data — хранилища и брокеры. Для Amazon S3 добавляются более специфичные маршруты к gateway endpoint в private и data. Это не маршрут по умолчанию: прочий необходимый внешний трафик остаётся через NAT своей зоны. Для Secrets Manager и ECR возможны interface endpoints; они выбираются там, где нужен приватный доступ к соответствующим AWS API. Внутренний MinIO обращается по private IP, через local route, без NAT и без S3 gateway endpoint.
+Все route tables: `10.250.0.0/16 → local`. В публичных подсетях узлы внешнего ALB и NAT с EIP. Web, API Gateway, сервисы и Internal ALB находятся в private. БД, кэш, брокеры и поисковый индекс — в data. Для доступа к Amazon S3 из private/data добавляется маршрут к gateway endpoint; для прочих разрешённых внешних адресов используется NAT своей зоны. Внутренний MinIO использует локальный маршрут, не S3 gateway endpoint.
 
 ## 3. Схема сети
 
-Цель схемы — показать направление запроса, разрез по зонам и зависимость каждого сегмента от шлюзов. ALB на ней логические многозональные ресурсы, не один инстанс в единственной подсети.
-
 ```mermaid
 flowchart TB
-    Internet["Покупатели / платёжная система"] --> IGW["Internet Gateway"]
-    AdminUser["Сотрудники"] --> VPN["Шлюз WireGuard / Site-to-Site VPN"]
-    Office["Условный офис"] --> DX["Direct Connect"]
-    Office -. "резерв" .-> VPN
+    buyer["Покупатели / платёжная система"] --> igw["Internet Gateway"]
+    emp["Менеджеры · VPN 10.67.0.0/24"] --> entry["Приватная связность"]
+    office["Офис 10.10.0.0/16"] --> dx["Direct Connect"]
+    office -. резерв .-> vpn["Site-to-Site VPN"]
+    dx --> entry
+    vpn --> entry
     subgraph VPC["VPC 10.250.0.0/16 · us-east-1"]
-      direction TB
-      ALB["Public ALB · узлы в public A/B/C"]
-      IALB["Internal ALB · узлы в private A/B/C"]
-      subgraph A["AZ-A"]
-        PA["public · 10.250.0.0/20<br/>NAT-A + EIP"]
-        XA["private · 10.250.16.0/20<br/>Web / API / Admin"]
-        DA["data · 10.250.32.0/20<br/>PostgreSQL primary / данные"]
-        XA -. "исходящий" .-> PA
-        DA -. "исходящий" .-> PA
-        XA --> DA
-      end
-      subgraph B["AZ-B"]
-        PB["public · 10.250.48.0/20<br/>NAT-B + EIP"]
-        XB["private · 10.250.64.0/20<br/>Web / API / Admin"]
-        DB["data · 10.250.80.0/20<br/>PostgreSQL sync standby / данные"]
-        XB -. "исходящий" .-> PB
-        DB -. "исходящий" .-> PB
-        XB --> DB
-      end
-      subgraph C["AZ-C"]
-        PC["public · 10.250.96.0/20<br/>NAT-C + EIP"]
-        XC["private · 10.250.112.0/20<br/>Web / API / Admin"]
-        DC["data · 10.250.128.0/20<br/>PostgreSQL async replica / данные"]
-        XC -. "исходящий" .-> PC
-        DC -. "исходящий" .-> PC
-        XC --> DC
-      end
-      ALB --> XA
-      ALB --> XB
-      ALB --> XC
-      IALB --> XA
-      IALB --> XB
-      IALB --> XC
-      DA -->|"sync WAL"| DB
-      DA -->|"async WAL"| DC
-      EP["VPC endpoints · S3 / сервисы AWS"]
-      DA -.-> EP
-      DB -.-> EP
-      DC -.-> EP
+        ALB["Public ALB · public A/B/C"]
+        intALB["Internal ALB · private A/B/C"]
+        subgraph A["AZ A"]
+            a1["public 10.250.0.0/20 · NAT-A + EIP"]
+            a2["private 10.250.16.0/20 · Web/API/Admin"]
+            a3["data 10.250.32.0/20 · PG primary"]
+            a2 -. исходящий .-> a1
+            a3 -. исходящий .-> a1
+        end
+        subgraph B["AZ B"]
+            b1["public 10.250.48.0/20 · NAT-B + EIP"]
+            b2["private 10.250.64.0/20 · Web/API/Admin"]
+            b3["data 10.250.80.0/20 · PG sync standby"]
+            b2 -. исходящий .-> b1
+            b3 -. исходящий .-> b1
+        end
+        subgraph C["AZ C"]
+            c1["public 10.250.96.0/20 · NAT-C + EIP"]
+            c2["private 10.250.112.0/20 · Web/API/Admin"]
+            c3["data 10.250.128.0/20 · PG async replica"]
+            c2 -. исходящий .-> c1
+            c3 -. исходящий .-> c1
+        end
+        writer["Логический адрес PG writer"]
+        ALB --> a2
+        ALB --> b2
+        ALB --> c2
+        intALB --> a2
+        intALB --> b2
+        intALB --> c2
+        a2 --> writer
+        b2 --> writer
+        c2 --> writer
+        writer --> a3
+        a3 -->|sync WAL| b3
+        a3 -->|async WAL| c3
+        endpoint["S3 gateway endpoint"]
+        a3 -.-> endpoint
+        b3 -.-> endpoint
+        c3 -.-> endpoint
     end
-    IGW --> ALB
-    PA --> IGW
-    PB --> IGW
-    PC --> IGW
-    VPN --> IALB
-    DX --> IALB
-    EP --> S3["Amazon S3 · резервные копии"]
-    classDef pub fill:#e0efff,stroke:#3169ad,color:#17283d
-    classDef app fill:#e9f7ee,stroke:#38814c,color:#17283d
-    classDef data fill:#fff2dc,stroke:#b07621,color:#17283d
-    class PA,PB,PC pub
-    class XA,XB,XC app
-    class DA,DB,DC data
+    igw --> ALB
+    a1 --> igw
+    b1 --> igw
+    c1 --> igw
+    entry --> intALB
+    endpoint --> s3["S3 · копии"]
 ```
 
-[Исходник схемы](scheme/vpc.mmd).
+[Файл схемы](scheme/vpc.mmd). ALB на схеме — управляемые балансировщики, распределённые по трём AZ. Адрес PG writer — логическое имя для подключения к активному primary, а не отдельная ВМ.
 
-Пример оформления заказа: браузер -> Public ALB -> API Gateway -> Orders -> PostgreSQL. При успешной оплате внешний провайдер вызывает ограниченный webhook Payments; далее Orders получает событие через Kafka, Notification отправляет уведомление. Внешняя доставка и платёжные API вызываются из private через NAT. Базы не примут подключение от покупателя напрямую.
-
-В каждой зоне предусмотрены реплики stateless Web и API. Для учебной оценки мощности беру по одному web t3.medium и API-host t3.large в зоне; прикладные микросервисы — логические контейнеры на API-host, с отдельными сетевыми интерфейсами задач (например ECS awsvpc), а не обязательно отдельными ВМ. PostgreSQL на трёх m6i.large: primary, синхронная standby в другой зоне и асинхронная read-replica третьей. Выбор дисков и резервирование данных уточняются в работах по хранению и DR. Redis, Kafka и Elasticsearch имеют реплики/кворум между зонами; MinIO используется как внутреннее совместимое хранилище, а копии критичных данных хранятся отдельно в Amazon S3. Наличие трёх AZ — условие отказоустойчивости, не гарантия её без репликации и автоматического восстановления.
+Базовый масштаб для последующих оценок: три Web t3.medium и три API-host t3.large, по одному в каждой зоне. Прикладные сервисы могут жить в контейнерах с отдельными ENI и SG (например ECS awsvpc). PostgreSQL — три m6i.large: primary, синхронная standby и асинхронная read-replica. Redis, Kafka и Elasticsearch распределяются между зонами с репликацией и нужным кворумом. MinIO — внутренний/локальный S3-совместимый вариант, долговременные копии — Amazon S3. Цель — сохранить работу двух оставшихся зон при отказе третьей; запас мощности и автоматическое переключение ещё предстоит проверять.
 
 ## 4. Балансировщики
 
-На внешнем ALB завершается TLS; HTTP/80 только перенаправляется на HTTPS. Для административного интерфейса используется внутренний ALB, доступный из VPN. Адреса technomarket.ru, api.technomarket.ru и admin.technomarket.ru здесь условные. Правила настроены по host и path, не только по URL. Приоритет меньшего числа выше; неизвестные адреса возвращают 404.
+Public ALB обслуживает витрину и API. Internal ALB — Backoffice/Admin из VPN. Условные домены: technomarket.ru, api.technomarket.ru и admin.technomarket.ru. ALB L7 нужен для выбора цели по host и path, а не только по IP и порту.
 
-| ALB / правило | Условие | Target group / порт | Стратегия и health check |
+| ALB · приоритет | Host | Path | Цель |
 |---|---|---|---|
-| Public, 10 | api.technomarket.ru + `/api/v1/payments/webhook/*` | Payments :8000 | Round Robin, GET /payments/health |
-| Public, 20 | technomarket.ru или api.technomarket.ru + `/api/*` либо `/orders/*` | API Gateway :8000 | Least Outstanding Requests, GET /api-gateway/ready |
-| Public, 30 | technomarket.ru + `/*` | Web :3000 | Round Robin, GET / |
-| Internal, 10 | admin.technomarket.ru + `/api/v1/*` | Admin :8000 | Least Outstanding Requests, GET /health |
-| Internal, 20 | admin.technomarket.ru + `/*` | Backoffice :8080 | Round Robin, GET /health |
-| Оба, default | иначе | fixed response HTTP 404 | — |
+| Public · 10 | api.technomarket.ru | /api/v1/payments/webhook (и /*) | Payments:8000 |
+| Public · 11 | technomarket.ru | тот же webhook | HTTP 404 |
+| Public · 20 | оба публичных домена | /api/*, /orders/* | API Gateway:8000 |
+| Public · 21 | оба публичных домена | /api, /orders | API Gateway:8000 |
+| Public · 30 | technomarket.ru | /* | Web:3000 |
+| Internal · 10 | admin.technomarket.ru | /api/v1, /api/v1/* | Admin:8000 |
+| Internal · 20 | admin.technomarket.ru | /* | Backoffice:8080 |
+| default | любой другой host/path | — | HTTP 404 |
 
-Основные маршруты API используют /api/v1/*; также предусмотрены /api/* и /orders/* для совместимости со стендом Orders и заданием ЛР №3. WebSocket `/api/v1/ws` обрабатывается API Gateway. Для webhook предусмотрены проверка подписи, ограничение метода, повторная обработка с idempotency key и аудит. Его нельзя направлять в общую группу API из-за различий в логике аутентификации. Публичный ALB не маршрутизирует напрямую ни к базе, ни к админке.
+Меньший числовой приоритет проверяется первым. Для webhook на API-домене Payments проверяет подпись и идемпотентность события. Запрос к /api/v1/ws проходит через Gateway.
 
-ALB работает на L7, поэтому умеет смотреть HTTP Host и path. Round Robin подходит равномерным коротким запросам, а Least Outstanding Requests — запросам переменной длительности (это реальное название алгоритма AWS ALB, не обобщённое Least Connections). У всех групп interval 10 s, timeout 3 s, healthy threshold 2, unhealthy threshold 3, ожидаемый HTTP 200; конкретные проверки отражают готовность сервиса. Health check не выполняет оплачиваемую операцию. Если один target неисправен, новые запросы в норме уходят на здоровые реплики. При отсутствии всех здоровых целей ALB может работать fail-open, поэтому требуется отдельный алерт и корректный ответ 503. При плановом снятии реплики с обслуживания предусмотрен deregistration delay, а клиент WebSocket умеет переподключиться.
+| Целевая группа | Алгоритм | Health check |
+|---|---|---|
+| Web, 3000 | Round Robin | GET / |
+| API Gateway, 8000 | Least Outstanding Requests | GET /api-gateway/ready |
+| Payments, 8000 | Round Robin | GET /payments/health |
+| Admin, 8000 | Least Outstanding Requests | GET /health |
+| Backoffice, 8080 | Round Robin | GET /health |
 
-Серверы Web и API выбираются по трём AZ. NLB (L4) имел бы смысл для сырого TCP, например доступа к группе PostgreSQL read-only после отдельной проверки роли. Для записи балансировка между primary и standby недопустима; клиенту нужен адрес действующего primary, управляемый механизмом failover. Не ставлю NLB без задачи.
+Для всех: интервал 10 с, timeout 3 с, 2 успешные / 3 неуспешные проверки, HTTP 200. Короткие запросы распределяю равномерно; переменная длительность API делает полезным выбор цели с меньшим числом незавершённых запросов. Для WebSocket предусмотрено повторное соединение при отключении target. При потере всех здоровых целей ALB может перейти в fail-open, поэтому отдельный мониторинг необходим.
+
+Вход HTTP/80 перенаправляется на HTTPS/443. TLS завершается на ALB; в рабочей схеме target groups используют HTTPS до приложения. AWS ALB не проверяет сертификаты HTTPS targets, поэтому при необходимости строгой аутентификации внутри сервиса применяются отдельные механизмы (в ЛР №7). Локальная HTTP-заглушка из ЛР №2 остаётся тестовой. NLB L4 мог бы обслуживать TCP к read-only репликам PostgreSQL, но не выбирает корректного write-primary. Для записи используется логический адрес активного primary.
 
 ## 5. Связность и резервирование
 
-На VPC один управляемый IGW. Для трёх публичных route tables:
+Один IGW прикреплён к VPC. Public route table: `0.0.0.0/0 → IGW`. Для каждой private/data: default через NAT той же зоны и отдельный маршрут S3 → endpoint. NAT Gateway преобразует исходящие IPv4-адреса и пропускает ответы; новые входящие соединения он не принимает. При отказе NAT-A две оставшиеся зоны выходят через собственные NAT. Если сама AZ A работает, временно изменить default на NAT-B можно после диагностики; это не автоматическое переключение и добавляет межзонный трафик.
 
-```text
-10.250.0.0/16 -> local
-0.0.0.0/0 -> igw
-```
+Для связи с условным офисом основной канал — Direct Connect через один граничный маршрутизатор, резерв — Site-to-Site VPN (два туннеля, другой маршрутизатор и интернет-канал). На стороне AWS применяются virtual private gateway/TGW; BGP выбирает основной путь при согласованных атрибутах и переключается после отзыва маршрута. Нужно проверить обратные маршруты и вернуть основной канал после восстановления. Админ-доступ сотрудников ограничивается `10.67.0.0/24`.
 
-Для private-a и data-a (B и C аналогично, меняется шлюз):
+## 6. Security Groups и журналирование
 
-```text
-10.250.0.0/16 -> local
-AWS S3 prefix list -> vpce-s3
-0.0.0.0/0 -> nat-a
-```
+SG задаются на ENI балансировщиков, ВМ и контейнерных задач. Ниже порты TCP. Сокращённые имена обозначают соответствующие sg-группы; незаявленных разрешений нет. Stateful означает, что для ответов на уже разрешённый запрос отдельное правило не нужно.
 
-NAT-A, NAT-B, NAT-C имеют свои EIP и находятся в public своей зоны. Они преобразуют исходящие IPv4-соединения и пропускают ответ, но не открывают путь от интернета к private/data. Если NAT-A отказал, B и C продолжают работать; переключение surviving A на NAT-B выполняется отдельной маршрутной операцией после диагностики, а не автоматически по одной записи. Это временная мера, потому что добавляется межзонный трафик и риск перегрузки.
-
-Если заказчик имеет on-premises, основной путь проектируется через Direct Connect, резерв — Site-to-Site VPN с двумя туннелями через независимый интернет-канал и другой маршрутизатор. На стороне AWS — соответствующий virtual private gateway или transit gateway. BGP удерживает оба маршрута и предпочитает основной согласно согласованным атрибутам; при отзыве основного маршрута трафик переходит на резерв. Не полагаюсь на один физический маршрутизатор клиента. Тест: отключить основной канал в согласованное окно и проверить доступность внутреннего ALB и возврат на основной. Для персонального доступа сотрудников VPN с аутентификацией, административный трафик ограничен диапазоном `10.67.0.0/24`; условный офисный доступ выдаётся только по согласованной маршрутизации и политикам.
-
-## 6. Безопасность
-
-Security Group применяются на интерфейсах балансировщика и ресурсов/задач, разрешающие правила stateful. Все подключения, которых нет в таблице, по умолчанию не разрешаются. Входящий allow должен соответствовать исходящему правилу отправителя. Для удобства повторяемые доменные SG группирую в таблице; каждый сервис получает только те назначения, которые ему нужны.
-
-| SG | Inbound TCP | Outbound TCP |
+| SG | Входящие | Исходящие |
 |---|---|---|
-| sg-public-alb | 443 из интернета; 80 для redirect | web:3000; api-gateway и payments:8000 |
-| sg-web | 3000 от public-alb | 443 к необходимым внешним источникам (NAT), если требуется |
+| sg-public-alb | 443 Internet, 80 redirect | web:3000; api-gateway/payments:8000 |
+| sg-internal-alb | 443 от VPN 10.67.0.0/24 | backoffice:8080; admin:8000 |
+| sg-web | 3000 от public-alb | HTTPS 443 только необходимые внешние источники |
 | sg-api-gateway | 8000 от public-alb | 8000 к user, catalog, cart, orders, payments, search, media, notification, delivery |
-| sg-internal-alb | 443 от VPN 10.67.0.0/24 | backoffice:8080, admin:8000 |
-| sg-backoffice | 8080 от internal-alb | 443 к необходимым источникам |
-| sg-admin | 8000 от internal-alb | 8000 к catalog и orders |
-| sg-user | 8000 от api-gateway | db:5432, redis:6379, kafka:9092 |
-| sg-catalog | 8000 от api-gateway, admin | db:5432, redis:6379, elasticsearch:9200, kafka:9092 |
-| sg-cart | 8000 от api-gateway | redis:6379, db:5432 |
-| sg-orders | 8000 от api-gateway, admin, payments | db:5432, redis:6379, kafka:9092, payments и delivery:8000 |
-| sg-payments | 8000 от public-alb, api-gateway, orders | db:5432, kafka:9092, orders:8000, 443 к платёжному API через NAT |
-| sg-search | 8000 от api-gateway | elasticsearch:9200, kafka:9092 |
-| sg-media | 8000 от api-gateway | minio:9000, db:5432, 443 к S3 через endpoint |
-| sg-notification | 8000 от api-gateway | kafka:9092, HTTPS 443 к push/SMS/email API (SMTP 587 только при отдельном выборе SMTP) |
-| sg-delivery | 8000 от api-gateway, orders | db:5432, kafka:9092, 443 к API доставки |
-| sg-db | 5432 от user, catalog, cart, orders, payments, media, delivery и sg-db (репликация) | 5432 к sg-db, 443 для резервных копий через endpoint, 9000 к внутреннему MinIO при выборе локального бэкапа |
-| sg-redis | 6379 от user, catalog, cart, orders; внутренний трафик к узлам Redis | внутренние порты к sg-redis по выбранной схеме (например 6379 и 26379 для Sentinel) |
-| sg-kafka | 9092 от user, catalog, orders, payments, search, notification, delivery; 9092/9093 от sg-kafka | 9092/9093 к sg-kafka |
-| sg-elasticsearch | 9200 от search и catalog; 9300 от sg-elasticsearch | 9300 к sg-elasticsearch |
-| sg-minio | 9000 от media и db; 9001 только из административной VPN сети при необходимости | внутренние соединения к sg-minio для кластера; 443 к S3 при резервировании |
+| sg-backoffice | 8080 от internal-alb | HTTPS 443 к разрешённым источникам |
+| sg-admin | 8000 от internal-alb | catalog и orders:8000 |
+| sg-user | 8000 от api-gateway | db:5432; redis:6379; kafka:9092 |
+| sg-catalog | 8000 от api-gateway/admin | db:5432; redis:6379; elasticsearch:9200; kafka:9092 |
+| sg-cart | 8000 от api-gateway | db:5432; redis:6379 |
+| sg-orders | 8000 от api-gateway/admin/payments | db:5432; redis:6379; kafka:9092; payments/delivery:8000 |
+| sg-payments | 8000 от public-alb/api-gateway/orders | db:5432; kafka:9092; orders:8000; HTTPS к платёжному API |
+| sg-search | 8000 от api-gateway | elasticsearch:9200; kafka:9092 |
+| sg-media | 8000 от api-gateway | minio:9000; db:5432; S3 endpoint:443 |
+| sg-notification | 8000 от api-gateway | kafka:9092; HTTPS к провайдеру уведомлений |
+| sg-delivery | 8000 от api-gateway/orders | db:5432; kafka:9092; HTTPS к API доставки |
+| sg-db | 5432 от user/catalog/cart/orders/payments/media/delivery; от sg-db для репликации | 5432 к sg-db; S3 endpoint:443; minio:9000 при внутреннем бэкапе |
+| sg-redis | 6379 от user/catalog/cart/orders; 6379/26379 от sg-redis | 6379/26379 к sg-redis |
+| sg-kafka | 9092 от user/catalog/orders/payments/search/notification/delivery; 9092/9093 от sg-kafka | 9092/9093 к sg-kafka |
+| sg-elasticsearch | 9200 от search/catalog; 9300 от sg-elasticsearch | 9300 к sg-elasticsearch |
+| sg-minio | 9000 от media/db/sg-minio; 9001 только из VPN | 9000 к sg-minio; S3 endpoint:443 при резервировании |
 
-Имена без префикса в таблице означают одноимённые SG. Трафик между сервисами, который не нужен для перечисленных сценариев, не разрешён. Для исходящих публичных API могут понадобиться CIDR/управляемый прокси и DNS; нельзя задать FQDN прямо в правиле SG. Таблица — проект правил, фактические адреса внешних партнёров согласовываются отдельно. Если вводится IPv6, для него проектируются собственные адреса и маршрутизация; текущая модель IPv4.
+Внешние HTTPS-назначения конкретизируются CIDR/управляемым прокси при выборе реального партнёра; произвольный домен нельзя указать в SG напрямую. NAT в AWS не имеет SG: контролируем исходящий трафик через SG приложений, маршрут и NACL. NACL разрешает нужные внутренние соединения и обратные порты перед общим deny. У БД нет публичного IP и разрешения входа от Web или ALB.
 
-NAT Gateway в AWS не имеет SG: выход регулируют SG инициаторов, маршрутные таблицы и NACL. Для NACL разрешаю необходимые внутренние соединения и обратный трафик на ephemeral ports до общего deny; подробные правила рассматриваются в работе по безопасности.
-
-### VPC Flow Logs
-
-Предусмотрен журнал всей VPC в CloudWatch Logs (оба действия ACCEPT/REJECT), период хранения 30 дней как проектное допущение. В запись входят IP и порты, протокол, время, байты/пакеты, действие и сетевой интерфейс. Payload не собирается. На данных можно искать попытки подключения к 5432 с неподходящих IP, внезапные серии отказов или нетипичный egress. Flow Logs помогают локализовать проблему, но не гарантируют её причину: например, REJECT может быть результатом SG или NACL; для точной диагностики сверяют правила и маршруты.
+VPC Flow Logs: вся VPC, ACCEPT и REJECT, CloudWatch Logs, условное хранение 30 суток. В журнал входят IP, порты, байты и действие, но не содержимое HTTP и SQL. Повторяющиеся REJECT по 5432 помогают найти ошибочные разрешения; необычный объём egress — повод проверить приложение. Причина отказа определяется по SG, NACL и маршрутам, а не только по значению REJECT.
 
 ## 7. Выводы
 
-Сеть разделяет три класса трафика: покупатели приходят через внешний ALB, сотрудники через внутренний, а базы и брокеры остаются в data. Девять /20 оставляют запас, а три зональных NAT не превращают один шлюз в зависимость всех зон. Самое важное для дальнейших работ — сохранить эти границы: мониторинг Orders из второй лабораторной не означает публичный доступ к Prometheus или самой базе. Детали хранения, политики IAM и восстановление после региональной аварии развиваются в отдельных работах, не меняя CIDR.
+Покупатель видит витрину через Public ALB, менеджер — через Internal ALB. БД не находится в публичной подсети. Заказ направляется в активный PostgreSQL, а отдельные NAT уменьшают зависимость зон друг от друга. Дальнейшие работы уточняют маршруты, хранение, защиту и восстановление, не меняя базовый CIDR.
 
-## Самопроверка
-
-- [x] CIDR непересекающийся в рамках допущений, 3 AZ × 3 подсети.
-- [x] Маршрутизация IGW, NAT каждой AZ, endpoint S3; схема приложена.
-- [x] ALB L7, правила с приоритетом, health checks, стратегия; NLB обсуждён.
-- [x] БД в data и доступ ограничен нужными backend SG, не интернетом.
-- [x] Direct Connect/VPN и резервирование описаны, VPC Flow Logs предусмотрены.
-- [x] Реальные ресурсы не создавались.
+- [x] CIDR и девять подсетей, три AZ, маршруты local/IGW/NAT/S3.
+- [x] Выбор ALB и NLB, правила и health checks.
+- [x] SG, изоляция БД, Flow Logs, Direct Connect + VPN.
+- [x] Схема и пояснения приложены; ресурсы AWS не создавались.
 
 ## Контрольные вопросы
 
-1. **VLAN и VXLAN.** VLAN разделяет L2-сеть 12-битным идентификатором (4094 обычных VLAN). VXLAN инкапсулирует Ethernet в UDP поверх IP, используя 24-битный VNI: около 16,7 млн логических сегментов; позволяет строить overlay над маршрутизируемой сетью.
-2. **ALB или NLB для gRPC/WebSocket?** Если нужен HTTP-хост/путь и управление запросами, ALB с подходящим HTTP/2/gRPC или HTTP Upgrade протоколом; если достаточно TCP-потоков и L7 не нужен, NLB. WebSocket после upgrade закреплён за выбранной целью.
-3. **CDN без Cache-Control.** Применится конфигурация TTL конкретного CDN. Для цен/остатков нужен короткий согласованный TTL или запрет кэширования персональных ответов, иначе магазин покажет старую цену или данные другого пользователя.
-4. **NAT на 3 AZ.** Три зональных NAT, чтобы две рабочие зоны не зависели от третьей, и избежать лишнего cross-AZ egress.
-5. **SG и NACL.** SG — stateful allow на интерфейсах. NACL — stateless, с упорядоченными allow/deny на подсети; ответные порты нужно разрешать явно.
-6. **БД в public.** Публичная маршрутизация сама по себе не должна заменять контроль доступа. База с публичным адресом и ошибочным SG становится достижима извне; у неё нет бизнес-причины принимать запросы непосредственно из интернета.
-7. **Flow Logs.** Метаданные потоков на сетевых интерфейсах: отклонённые подключения, аномальный объём и адреса, диагностические признаки неправильной конфигурации; не содержимое HTTP или SQL.
+1. **VXLAN и VLAN.** VLAN делит L2-сеть с 12-битным идентификатором (4094 обычных VLAN). VXLAN инкапсулирует кадры в UDP поверх L3 и использует 24-битный VNI, что даёт до 16,7 млн сегментов.
+2. **gRPC/WebSocket.** ALB для HTTP/2, gRPC и маршрутизации по пути; WebSocket после upgrade связан с target. NLB — когда приложение обрабатывает сам TCP и не нужен анализ HTTP.
+3. **Cache-Control.** Без заголовка действует TTL политики CDN. Для каталога короткий TTL защищает актуальность цен; персональные заказы и платежи нельзя отдавать из общего кэша.
+4. **NAT.** По одному зональному шлюзу в каждой из трёх AZ: нет общей зависимости от NAT одной зоны.
+5. **SG и NACL.** SG stateful, только allow, на интерфейсе; NACL stateless, allow/deny по порядку, на подсети, отдельно разрешается ответный трафик.
+6. **БД в public.** Данные клиентов и заказов не должны иметь публичного сетевого пути. Ошибка доступа в публичной подсети увеличивает риск утечки.
+7. **Flow Logs.** Показывают метаданные соединений и отклонённые потоки; используются для поиска ошибочной фильтрации и необычного трафика.
 
 ## Источники
 
-- [AWS — CIDR подсетей](https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html)
-- [AWS — zonal NAT Gateway](https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateway-basics.html)
-- [AWS — S3 Gateway endpoints](https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints-s3.html)
-- [AWS — правила ALB](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/listener-rules.html) и [алгоритмы target group](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-target-group-attributes.html)
-- [AWS — health checks](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html)
-- [AWS — Security Groups](https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html), [поля Flow Logs](https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html)
+- [AWS: CIDR подсетей](https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html), [маршруты](https://docs.aws.amazon.com/vpc/latest/userguide/route-table-options.html), [NAT gateway](https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateway-basics.html).
+- [ALB listener rules](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/listener-rules.html), [условия](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/rule-condition-types.html), [target groups](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-target-groups.html), [алгоритмы и draining](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-target-group-attributes.html), [health checks](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html).
+- [AWS: SG](https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html), [Flow Logs](https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html).

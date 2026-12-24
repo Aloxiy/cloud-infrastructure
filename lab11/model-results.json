@@ -1,106 +1,191 @@
 [
   {
     "id": "frontend",
-    "loss": "Web-1",
     "history": [
       {
-        "step": "detect",
-        "at": 30
+        "event": "detect",
+        "at_seconds": 30,
+        "writer_ready": true,
+        "routed": true,
+        "verified": false,
+        "blocked": null
       },
       {
-        "step": "route",
-        "at": 35
+        "event": "route",
+        "at_seconds": 35,
+        "writer_ready": true,
+        "routed": true,
+        "verified": false,
+        "blocked": null
       },
       {
-        "step": "verify",
-        "at": 60
+        "event": "verify",
+        "at_seconds": 60,
+        "writer_ready": true,
+        "routed": true,
+        "verified": true,
+        "blocked": null
       }
     ],
     "recovery_seconds": 60,
-    "rpo_seconds": 0,
-    "activeWeb": 2,
-    "order_write_available": true,
-    "meets_order_rto": true
+    "estimated_rpo_seconds": 0,
+    "orders_available": true,
+    "meets_order_objectives": true
   },
   {
     "id": "az-primary",
-    "loss": "AZ-1 including PG primary",
     "history": [
       {
-        "step": "detect",
-        "at": 60
+        "event": "detect",
+        "at_seconds": 60,
+        "writer_ready": false,
+        "routed": false,
+        "verified": false,
+        "blocked": null
       },
       {
-        "step": "fence",
-        "at": 120
+        "event": "fence",
+        "at_seconds": 120,
+        "writer_ready": false,
+        "routed": false,
+        "verified": false,
+        "blocked": null
       },
       {
-        "step": "promote",
-        "at": 240
+        "event": "promote",
+        "at_seconds": 240,
+        "writer_ready": true,
+        "routed": false,
+        "verified": false,
+        "blocked": null
       },
       {
-        "step": "switch and reconnect",
-        "at": 300
+        "event": "route",
+        "at_seconds": 300,
+        "writer_ready": true,
+        "routed": true,
+        "verified": false,
+        "blocked": null
       },
       {
-        "step": "verify",
-        "at": 420
+        "event": "verify",
+        "at_seconds": 420,
+        "writer_ready": true,
+        "routed": true,
+        "verified": true,
+        "blocked": null
       }
     ],
     "recovery_seconds": 420,
-    "rpo_seconds": 0,
-    "activeWeb": 2,
-    "order_write_available": true,
-    "meets_order_rto": true
+    "estimated_rpo_seconds": 0,
+    "orders_available": true,
+    "meets_order_objectives": true
   },
   {
     "id": "region",
-    "loss": "us-east-1",
     "history": [
       {
-        "step": "detect",
-        "at": 90
+        "event": "detect",
+        "at_seconds": 90,
+        "writer_ready": false,
+        "routed": false,
+        "verified": false,
+        "blocked": null
       },
       {
-        "step": "fence",
-        "at": 210
+        "event": "fence",
+        "at_seconds": 210,
+        "writer_ready": false,
+        "routed": false,
+        "verified": false,
+        "blocked": null
       },
       {
-        "step": "promote",
-        "at": 390
+        "event": "promote",
+        "at_seconds": 390,
+        "writer_ready": true,
+        "routed": false,
+        "verified": false,
+        "blocked": null
       },
       {
-        "step": "scale and route",
-        "at": 570
+        "event": "route",
+        "at_seconds": 570,
+        "writer_ready": true,
+        "routed": true,
+        "verified": false,
+        "blocked": null
       },
       {
-        "step": "verify",
-        "at": 690
+        "event": "verify",
+        "at_seconds": 690,
+        "writer_ready": true,
+        "routed": true,
+        "verified": true,
+        "blocked": null
       }
     ],
     "recovery_seconds": 690,
-    "rpo_seconds": 180,
-    "activeWeb": 3,
-    "order_write_available": true,
-    "meets_order_rto": true
+    "estimated_rpo_seconds": 180,
+    "orders_available": true,
+    "meets_order_objectives": true
   },
   {
-    "id": "partition-unsafe",
-    "loss": "quorum unavailable",
+    "id": "partition",
     "history": [
       {
-        "step": "detect",
-        "at": 90
+        "event": "detect",
+        "at_seconds": 90,
+        "writer_ready": false,
+        "routed": false,
+        "verified": false,
+        "blocked": null
       },
       {
-        "step": "block writes",
-        "at": 120
+        "event": "fence",
+        "at_seconds": 120,
+        "writer_ready": false,
+        "routed": false,
+        "verified": false,
+        "blocked": "no quorum / no fence proof"
       }
     ],
     "recovery_seconds": null,
-    "rpo_seconds": null,
-    "activeWeb": 3,
-    "order_write_available": false,
-    "meets_order_rto": false
+    "estimated_rpo_seconds": null,
+    "orders_available": false,
+    "meets_order_objectives": false
+  },
+  {
+    "id": "stale-replica",
+    "history": [
+      {
+        "event": "detect",
+        "at_seconds": 90,
+        "writer_ready": false,
+        "routed": false,
+        "verified": false,
+        "blocked": null
+      },
+      {
+        "event": "fence",
+        "at_seconds": 210,
+        "writer_ready": false,
+        "routed": false,
+        "verified": false,
+        "blocked": null
+      },
+      {
+        "event": "promote",
+        "at_seconds": 390,
+        "writer_ready": false,
+        "routed": false,
+        "verified": false,
+        "blocked": "Orders RPO > 300 s or unknown"
+      }
+    ],
+    "recovery_seconds": null,
+    "estimated_rpo_seconds": 360,
+    "orders_available": false,
+    "meets_order_objectives": false
   }
 ]
