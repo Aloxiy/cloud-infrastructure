@@ -1,0 +1,106 @@
+[
+  {
+    "id": "frontend",
+    "loss": "Web-1",
+    "history": [
+      {
+        "step": "detect",
+        "at": 30
+      },
+      {
+        "step": "route",
+        "at": 35
+      },
+      {
+        "step": "verify",
+        "at": 60
+      }
+    ],
+    "recovery_seconds": 60,
+    "rpo_seconds": 0,
+    "activeWeb": 2,
+    "order_write_available": true,
+    "meets_order_rto": true
+  },
+  {
+    "id": "az-primary",
+    "loss": "AZ-1 including PG primary",
+    "history": [
+      {
+        "step": "detect",
+        "at": 60
+      },
+      {
+        "step": "fence",
+        "at": 120
+      },
+      {
+        "step": "promote",
+        "at": 240
+      },
+      {
+        "step": "switch and reconnect",
+        "at": 300
+      },
+      {
+        "step": "verify",
+        "at": 420
+      }
+    ],
+    "recovery_seconds": 420,
+    "rpo_seconds": 0,
+    "activeWeb": 2,
+    "order_write_available": true,
+    "meets_order_rto": true
+  },
+  {
+    "id": "region",
+    "loss": "us-east-1",
+    "history": [
+      {
+        "step": "detect",
+        "at": 90
+      },
+      {
+        "step": "fence",
+        "at": 210
+      },
+      {
+        "step": "promote",
+        "at": 390
+      },
+      {
+        "step": "scale and route",
+        "at": 570
+      },
+      {
+        "step": "verify",
+        "at": 690
+      }
+    ],
+    "recovery_seconds": 690,
+    "rpo_seconds": 180,
+    "activeWeb": 3,
+    "order_write_available": true,
+    "meets_order_rto": true
+  },
+  {
+    "id": "partition-unsafe",
+    "loss": "quorum unavailable",
+    "history": [
+      {
+        "step": "detect",
+        "at": 90
+      },
+      {
+        "step": "block writes",
+        "at": 120
+      }
+    ],
+    "recovery_seconds": null,
+    "rpo_seconds": null,
+    "activeWeb": 3,
+    "order_write_available": false,
+    "meets_order_rto": false
+  }
+]

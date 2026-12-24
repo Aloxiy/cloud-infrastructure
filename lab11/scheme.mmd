@@ -1,0 +1,93 @@
+flowchart TB
+    Client["Клиент"] --> DNS["Route 53 · health-aware DNS"]
+    DNS --> CDN["CloudFront · статические версии"]
+    DNS --> LA
+    DNS --> LB
+    subgraph East["us-east-1 · 10.250.0.0/16"]
+        LA["Public ALB"]
+        IA["Internal ALB · VPN"]
+        IGWA["IGW"]
+        subgraph A1["AZ-1 · /20: 0/16/32"]
+            N1["NAT-1 · public"]
+            W1["Web/API-1 · private"]
+            P1[("PostgreSQL primary · data")]
+        end
+        subgraph A2["AZ-2 · /20: 48/64/80"]
+            N2["NAT-2 · public"]
+            W2["Web/API-2 · private"]
+            P2[("PostgreSQL sync standby · data")]
+        end
+        subgraph A3["AZ-3 · /20: 96/112/128"]
+            N3["NAT-3 · public"]
+            W3["Web/API-3 · private"]
+            P3[("PostgreSQL async reader · data")]
+        end
+        LA --> W1
+        LA --> W2
+        LA --> W3
+        W1 -.-> N1
+        W2 -.-> N2
+        W3 -.-> N3
+        N1 --> IGWA
+        N2 --> IGWA
+        N3 --> IGWA
+        IA --> W1
+        IA --> W2
+        IA --> W3
+        W1 --> P1
+        W2 --> P1
+        W3 --> P1
+        P1 -->|sync| P2
+        P1 -->|async| P3
+        DA["Redis / Kafka / ES / EFS · региональные"]
+        W1 --> DA
+        W2 --> DA
+        W3 --> DA
+        SA[("S3: версии статики, base backup, WAL")]
+        P1 -.-> SA
+    end
+    subgraph West["us-west-2 · 10.251.0.0/16"]
+        LB["Public ALB"]
+        IB["Internal ALB · VPN"]
+        IGWB["IGW"]
+        subgraph B1["AZ-1 · public/private/data"]
+            M1["NAT / Web+API"]
+            Q1[("PG async standby")]
+        end
+        subgraph B2["AZ-2 · public/private/data"]
+            M2["NAT / Web+API"]
+            Q2[("PG local standby")]
+        end
+        subgraph B3["AZ-3 · public/private/data"]
+            M3["NAT / Web+API"]
+            Q3[("PG candidate")]
+        end
+        LB --> M1
+        LB --> M2
+        LB --> M3
+        IB --> M1
+        IB --> M2
+        IB --> M3
+        M1 -.-> IGWB
+        M2 -.-> IGWB
+        M3 -.-> IGWB
+        M1 --> Q1
+        M2 --> Q1
+        M3 --> Q1
+        Q1 -.-> Q2
+        Q1 -.-> Q3
+        DB["Redis / Kafka / ES / EFS · резерв"]
+        M1 --> DB
+        M2 --> DB
+        M3 --> DB
+        SB[("S3: статика и копии резервов")]
+        SB -.-> Q1
+    end
+    P1 -->|"async WAL · private inter-region"| Q1
+    SA -->|CRR| SB
+    DA -.->|"копии / переиндексация"| DB
+    CDN --> SA
+    CDN --> SB
+    ARC["Контроллер выбора writer · quorum / fencing"] -.-> P1
+    ARC -.-> Q1
+    ARC -.-> DNS

@@ -1,0 +1,6 @@
+flowchart LR
+    U["Клиент HTTPS"] --> W["WAF · L7"]
+    W --> N["NACL · подсеть"]
+    N --> S["SG · интерфейс"]
+    S --> A["API / Web"]
+    A --> D["PostgreSQL · data SG"]

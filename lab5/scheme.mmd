@@ -1,0 +1,46 @@
+flowchart TB
+  buyer["Покупатель"] -->|"HTTPS: фото, JS, CSS"| cf["CloudFront"]
+  cf -->|"OAC, HTTPS"| static["S3: tm-assets (Standard / Intelligent-Tiering)"]
+  buyer -->|"HTTPS: витрина / API"| alb["Public ALB"]
+  subgraph vpc["us-east-1 · VPC 10.250.0.0/16"]
+    direction TB
+    subgraph apps["Private · три AZ"]
+      web["Web × 3 / gp3 20 GiB"]
+      api["API × 3 / gp3 30 GiB"]
+      media["Media"]
+      jobs["Импорт и выгрузка"]
+    end
+    alb --> web
+    alb --> api
+    api --> media
+    api --> jobs
+    subgraph shared["Data · Regional EFS"]
+      efs["/mnt/import-export · General Purpose · 50 GB"]
+      mt1["Mount target AZ-1"]
+      mt2["Mount target AZ-2"]
+      mt3["Mount target AZ-3"]
+      mt1 --- efs
+      mt2 --- efs
+      mt3 --- efs
+    end
+    jobs -->|"NFSv4.1 + TLS"| mt1
+    jobs --> mt2
+    jobs --> mt3
+    subgraph database["Data · PostgreSQL · 100 GiB io2 / 3000 IOPS на узел"]
+      p1["Primary AZ-1"]
+      p2["Sync standby AZ-2"]
+      p3["Async replica AZ-3"]
+      p1 -->|"WAL streaming sync"| p2
+      p1 -->|"WAL streaming async"| p3
+    end
+    api -->|"TLS 5432"| p1
+    ep["S3 Gateway Endpoint"]
+    media --> ep
+    p1 -->|"WAL / base backup"| ep
+  end
+  ep --> static
+  ep --> bkup["S3: tm-backup · Standard (активные копии)"]
+  p1 -.->|"Согласованный снимок"| snap["EBS Snapshots · регион"]
+  snap -.-> restore["Новый том в любой AZ"]
+  bkup -->|"Архивные объекты: 30 / 90 / 365 дней"| cold["Standard-IA → Glacier Flexible → Deep Archive"]
+  bkup -.->|"Копия для DR"| west["S3 backup · us-west-2"]
