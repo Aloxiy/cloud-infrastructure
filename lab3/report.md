@@ -120,27 +120,21 @@ Webhook проверяется раньше общего API. Запрос /orde
 
 Interval 10 с, timeout 3 с, healthy threshold 2, unhealthy threshold 3 для всех. Если одна цель недоступна, после трёх неуспешных проверок ALB исключает её при наличии здоровых целей. При отказе всех целей возможен fail-open, поэтому предусматривается алерт. Для сырого TCP NLB подходит лучше ALB, например для пула read-only PostgreSQL после проверки роли. В текущей схеме write-primary выбирается механизмом failover и логическим адресом, обычный NLB не используется.
 
-### Проверка таблиц
+### Проверка маршрутизации
 
-Для проверки арифметики адресов, изоляции зональных маршрутов и приоритетов написал небольшую модель [verify-network.mjs](verify-network.mjs). Она не вызывает AWS: проверяет значения из таблиц и выбирает первый подходящий host/path.
+Сверяю запросы с правилами листенера в порядке их приоритетов.
 
-```bash
-node verify-network.mjs
-```
-
-Модель была выполнена, [результат](network-results.json): **34/34 проверок прошли**. Проверены непересечение CIDR, принадлежность подсетей к VPC, число свободных адресов, выход каждой из девяти подсетей, маршрут S3 из private/data, приоритет webhook и обычных запросов. Примеры:
-
-| Вход | Цель | Результат модели |
+| Запрос | Ожидаемая группа | Правило |
 |---|---|---|
-| technomarket.ru /img/tv.webp | Web | PASS |
-| technomarket.ru /api/catalog | Gateway | PASS |
-| technomarket.ru /orders | Gateway | PASS |
-| api.technomarket.ru /api/v1/payments/webhook/event | Payments | PASS |
-| technomarket.ru /api/v1/payments/webhook/event | 404 | PASS |
-| api.technomarket.ru /api/v1/ws | Gateway | PASS |
-| Публичный запрос к admin.technomarket.ru | 404 | PASS |
+| technomarket.ru /img/tv.webp | Web | 30 |
+| technomarket.ru /api/catalog | Gateway | 20 |
+| technomarket.ru /orders | Gateway | 21 |
+| api.technomarket.ru /api/v1/payments/webhook/event | Payments | 10 |
+| technomarket.ru /api/v1/payments/webhook/event | HTTP 404 | 11 |
+| api.technomarket.ru /api/v1/ws | Gateway | 20 |
+| Публичный запрос к admin.technomarket.ru | HTTP 404, если направлен на Public ALB | default |
 
-Это результат проверки заданной статической модели, не сетевой тест в реальном VPC.
+API и статика разделены, webhook перехватывается до общего API. Сама админка доступна только через Internal ALB из VPN. Проверка выполнена по схеме и таблице, без запуска облачной инфраструктуры.
 
 ## 5. Связность и отказоустойчивость
 
@@ -180,12 +174,12 @@ Flow Logs — проектом для всей VPC, ALL (ACCEPT и REJECT), Clou
 
 ## 7. Выводы
 
-В ЛР №3 сохранилась исходная сеть, но таблица маршрутов стала проверяемой. Платёжный callback направляется в Payments раньше общего API; запрос к базе возможен из разрешённых прикладных сервисов, а исходящий трафик зоны идёт через свой NAT.
+В ЛР №3 сохранена исходная сеть и уточнены маршруты. Платёжный callback направляется в Payments раньше общего API; запрос к базе возможен из разрешённых прикладных сервисов, а исходящий трафик зоны идёт через свой NAT.
 
 - [x] CIDR и 3 × 3 подсети, route tables, IGW/NAT, S3 endpoint.
 - [x] ALB L7, health checks, NLB рассмотрен для TCP.
 - [x] Раздельный доступ к API, базе, админке; предусмотрены Flow Logs.
-- [x] Direct Connect/VPN и схема; статическая модель проверена.
+- [x] Direct Connect/VPN и схема; маршруты проверены по таблице.
 - [ ] Реальные AWS-ресурсы не создавались и не тестировались.
 
 ## Контрольные вопросы
