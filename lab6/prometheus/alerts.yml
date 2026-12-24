@@ -9,7 +9,7 @@ groups:
         annotations:
           summary: "Узел PostgreSQL или exporter недоступен"
       - alert: PostgresReplicaLagHigh
-        expr: lab6_replication_lag_bytes > 16384
+        expr: max(lab6_replication_lag_bytes) > 16384
         for: 10s
         labels:
           severity: warning
