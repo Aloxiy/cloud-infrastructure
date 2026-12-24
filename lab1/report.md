@@ -103,13 +103,13 @@ flowchart TB
 | ALB / правило | Условие | Target group / порт | Стратегия и health check |
 |---|---|---|---|
 | Public, 10 | api.technomarket.ru + `/api/v1/payments/webhook/*` | Payments :8000 | Round Robin, GET /payments/health |
-| Public, 20 | api.technomarket.ru + `/api/v1/*` | API Gateway :8000 | Least Outstanding Requests, GET /api-gateway/ready |
+| Public, 20 | technomarket.ru или api.technomarket.ru + `/api/*` либо `/orders/*` | API Gateway :8000 | Least Outstanding Requests, GET /api-gateway/ready |
 | Public, 30 | technomarket.ru + `/*` | Web :3000 | Round Robin, GET / |
 | Internal, 10 | admin.technomarket.ru + `/api/v1/*` | Admin :8000 | Least Outstanding Requests, GET /health |
 | Internal, 20 | admin.technomarket.ru + `/*` | Backoffice :8080 | Round Robin, GET /health |
 | Оба, default | иначе | fixed response HTTP 404 | — |
 
-WebSocket `/api/v1/ws` обрабатывается API Gateway. Для webhook предусмотрены проверка подписи, ограничение метода, повторная обработка с idempotency key и аудит. Его нельзя направлять в общую группу API из-за различий в логике аутентификации. Публичный ALB не маршрутизирует напрямую ни к базе, ни к админке.
+Основные маршруты API используют /api/v1/*; также предусмотрены /api/* и /orders/* для совместимости со стендом Orders и заданием ЛР №3. WebSocket `/api/v1/ws` обрабатывается API Gateway. Для webhook предусмотрены проверка подписи, ограничение метода, повторная обработка с idempotency key и аудит. Его нельзя направлять в общую группу API из-за различий в логике аутентификации. Публичный ALB не маршрутизирует напрямую ни к базе, ни к админке.
 
 ALB работает на L7, поэтому умеет смотреть HTTP Host и path. Round Robin подходит равномерным коротким запросам, а Least Outstanding Requests — запросам переменной длительности (это реальное название алгоритма AWS ALB, не обобщённое Least Connections). У всех групп interval 10 s, timeout 3 s, healthy threshold 2, unhealthy threshold 3, ожидаемый HTTP 200; конкретные проверки отражают готовность сервиса. Health check не выполняет оплачиваемую операцию. Если один target неисправен, новые запросы в норме уходят на здоровые реплики. При отсутствии всех здоровых целей ALB может работать fail-open, поэтому требуется отдельный алерт и корректный ответ 503. При плановом снятии реплики с обслуживания предусмотрен deregistration delay, а клиент WebSocket умеет переподключиться.
 

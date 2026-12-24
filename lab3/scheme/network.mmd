@@ -1,0 +1,53 @@
+flowchart LR
+    C["Покупатель"]
+    F["Платёжный провайдер"]
+    O["Сотрудник · VPN"]
+    C -->|"443"| I["IGW"]
+    F -->|"webhook HTTPS"| I
+    subgraph V["VPC 10.250.0.0/16"]
+      direction TB
+      AL["Public ALB · public A/B/C"]
+      IL["Internal ALB · private A/B/C"]
+      subgraph A["AZ A"]
+        PA["Public 10.250.0.0/20 · NAT A"]
+        WA["Private 10.250.16.0/20 · Web/API"]
+        DA["Data 10.250.32.0/20 · PG primary"]
+        WA -. "выход" .-> PA
+        DA -. "выход" .-> PA
+        WA --> DA
+      end
+      subgraph B["AZ B"]
+        PB["Public 10.250.48.0/20 · NAT B"]
+        WB["Private 10.250.64.0/20 · Web/API"]
+        DB["Data 10.250.80.0/20 · PG sync"]
+        WB -. "выход" .-> PB
+        DB -. "выход" .-> PB
+        WB --> DB
+      end
+      subgraph D["AZ C"]
+        PC["Public 10.250.96.0/20 · NAT C"]
+        WC["Private 10.250.112.0/20 · Web/API"]
+        DC["Data 10.250.128.0/20 · PG read"]
+        WC -. "выход" .-> PC
+        DC -. "выход" .-> PC
+        WC --> DC
+      end
+      AL --> WA
+      AL --> WB
+      AL --> WC
+      IL --> WA
+      IL --> WB
+      IL --> WC
+      DA -->|"WAL sync"| DB
+      DA -->|"WAL async"| DC
+      S["S3 gateway endpoint"]
+      DA -.-> S
+      DB -.-> S
+      DC -.-> S
+    end
+    I --> AL
+    PA --> I
+    PB --> I
+    PC --> I
+    O --> IL
+    S --> BAK["Amazon S3 backups"]
