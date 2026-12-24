@@ -96,4 +96,3 @@ ssh -L 13000:127.0.0.1:3000 \
 | Jaeger | http://localhost:16686 |
 
 Подробное описание работы — в [report.md](report.md).
-```
