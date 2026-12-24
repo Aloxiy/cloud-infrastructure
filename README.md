@@ -9,7 +9,7 @@
 | № | Тема | Материалы | Статус |
 |---|---|---|---|
 | 1 | Сетевая архитектура | [README](lab1/README.md) / [отчёт](lab1/report.md) | Проект |
-| 2 | Мониторинг и observability | [README](lab2/README.md) / [отчёт](lab2/report.md) | Конфигурации и дашборд подготовлены; запуск и скриншоты ещё не проверены |
+| 2 | Мониторинг и observability | [README](lab2/README.md) / [отчёт](lab2/report.md) | Стенд запущен в Debian; мониторинг и три алерта проверены, скриншоты приложены |
 | 3 | Сетевая архитектура и связность | [README](lab3/README.md) / [отчёт](lab3/report.md) | Проект |
 | 5 | Хранилища данных | [README](lab5/README.md) / [отчёт](lab5/report.md) | Проект |
 | 7 | Безопасность (актуальная методичка преподавателя) | [README](lab7/README.md) / [отчёт](lab7/report.md) | Проект |
@@ -20,4 +20,4 @@
 
 Ветвь для проверки и доработки. Номер №3 в отдельной теоретической методичке соответствует №7 в общем списке. Отчёты не подтверждают сдачу или оценку.
 
-Ссылки на исходные материалы: [курс](https://github.com/KeladKaal/cloud-infrastructure/tree/main-rus), [ЛР 1](https://github.com/KeladKaal/cloud-infrastructure/blob/main-rus/lecture-1-introduction/lab.md), [ЛР 5](https://github.com/KeladKaal/cloud-infrastructure/blob/main-rus/lecture-5-cloud-storage/lab.md), [ЛР 7](https://github.com/KeladKaal/cloud-infrastructure/blob/main-rus/lecture-7-cloud-security/lab.md), [ЛР 9](https://github.com/KeladKaal/cloud-infrastructure/blob/main-rus/lecture-9-finops/lab.md), [ЛР 11](https://github.com/KeladKaal/cloud-infrastructure/blob/main-rus/lecture-11-disaster-recovery/lab.md). Файл актуального задания по безопасности (№3 теоретической серии, №7 общего списка) от 15.09.2026 был предоставлен отдельно преподавателем.
+Ссылки на исходные материалы: [курс](https://github.com/KeladKaal/cloud-infrastructure/tree/main-rus), [ЛР 1](https://github.com/KeladKaal/cloud-infrastructure/blob/main-rus/lecture-1-introduction/lab.md), [ЛР 2](https://github.com/KeladKaal/cloud-infrastructure/blob/main-rus/lecture-2-monitoring-observability/lab.md), [ЛР 5](https://github.com/KeladKaal/cloud-infrastructure/blob/main-rus/lecture-5-cloud-storage/lab.md), [ЛР 7](https://github.com/KeladKaal/cloud-infrastructure/blob/main-rus/lecture-7-cloud-security/lab.md), [ЛР 9](https://github.com/KeladKaal/cloud-infrastructure/blob/main-rus/lecture-9-finops/lab.md), [ЛР 11](https://github.com/KeladKaal/cloud-infrastructure/blob/main-rus/lecture-11-disaster-recovery/lab.md). Файл актуального задания по безопасности (№3 теоретической серии, №7 общего списка) от 15.09.2026 был предоставлен отдельно преподавателем.

@@ -1,36 +1,44 @@
 # ЛР №2. Мониторинг Orders API
 
-Локальная заглушка заказов «ТехноМаркет». Docker Compose поднимает FastAPI, Prometheus, Grafana, Loki/Promtail, Jaeger, Alertmanager и локальный webhook-приёмник. Конфигурации источников и RED-дашборда Grafana сохранены в репозитории.
+Заглушка сервиса заказов из проекта «ТехноМаркет». В Docker Compose поднимаются FastAPI, Prometheus, Grafana, Loki/Promtail, Jaeger, Alertmanager, webhook и Node Exporter. Дашборд и источники данных Grafana подключаются автоматически.
 
 ## Запуск
 
-Требуется Docker с Compose v2, Linux-контейнеры (в Windows — Docker Desktop/WSL2), доступ к registry и свободные локальные порты.
+Проверено в Debian 13 с Docker 26.1.5 и Compose 2.26.1.
 
 ```bash
 cd lab2
-docker compose config --quiet
-docker compose up -d --build
-docker compose ps
+sudo docker compose config --quiet
+sudo docker compose up -d --build
+sudo docker compose ps
+curl http://localhost:18000/health
 ```
 
-Сеть создаётся Compose автоматически. Все опубликованные порты привязаны к 127.0.0.1.
+Если Docker настроен для обычного пользователя, sudo не нужен.
 
 | Интерфейс | Адрес |
 |---|---|
 | Orders API | http://localhost:18000 |
-| Grafana (учебный логин admin/admin) | http://localhost:13000 |
+| Grafana | http://localhost:13000 |
 | Prometheus | http://localhost:19090 |
 | Alertmanager | http://localhost:19093 |
 | Jaeger | http://localhost:16686 |
 
-Использовать только локально: пароль тестовый, Loki без аутентификации, Promtail читает Docker API для логов одного учебного контейнера. Не публиковать сервисы в общедоступной сети.
+Grafana: учебная учётная запись admin/admin. Все порты привязаны к 127.0.0.1. Не публиковать стенд в интернете; для удалённой VM можно использовать локальный SSH-туннель.
 
 ## Проверка
 
-1. В Prometheus проверить состояние target orders-api. В Grafana открыть папку «ТехноМаркет» и RED-дашборд.
-2. Провоцировать ошибки, задержки и нагрузку со страницы Orders API; дождаться заполнения окон rate и порога for: 30s.
-3. В Grafana Explore выбрать Loki, фильтр `{container="orders-api"} | json`, найти order_failed и trace_id. В Jaeger проверить медленный и ошибочный трейсы и связь по trace_id.
-4. В Alertmanager зафиксировать срабатывания трёх правил; дополнительно `docker compose logs alert-webhook`.
-5. Сохранить скриншоты в screenshots/ и обновить [отчёт](report.md). После сдачи можно остановить контейнеры командой `docker compose down` (тома сохраняются).
+На странице Orders API есть три кнопки: «Создать ошибку», «Создать задержку», «Нагрузка». Повторить соответствующие сценарии и подождать, пока Prometheus накопит метрики и выполнится условие for: 30s.
 
-**Статус:** конфигурации подготовлены; успешный запуск и показания именно на текущем стенде ещё необходимо подтвердить.
+Дашборд Grafana «ТехноМаркет — Orders API (RED)» показывает RPS, долю ответов 5xx, p95 и скорость создания заказов по статусам. Для логов в Explore выбрать Loki и выполнить `{container="orders-api"} | json | level = "error"`. По полю trace_id можно найти запрос в Jaeger.
+
+Алерты:
+- **OrdersHighErrorRate**: доля ошибок > 5% за 5 минут. Оформление заказов начинает массово падать.
+- **OrdersHighLatencyP95**: p95 > 0,3 с за 5 минут. Значительная часть клиентов ждёт дольше обычного.
+- **OrdersTrafficBurst**: RPS > 0,5 за минуту. Рост запросов может вызвать перегрузку.
+
+Пороги подобраны для небольшого учебного стенда. Alertmanager отправляет уведомления локальному webhook; результат виден в `sudo docker compose logs alert-webhook`.
+
+Фактические результаты: все девять контейнеров запущены, все три правила сработали и доставлены в Alertmanager. Данные, трейсы и скриншоты — в [отчёте](report.md).
+
+Остановка: `sudo docker compose down` (данные в томах сохраняются).
