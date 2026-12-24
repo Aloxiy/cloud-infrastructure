@@ -1,12 +1,11 @@
 # ЛР №4. Kafka для заказов «ТехноМаркет»
 
-Учебный стенд: Orders API публикует событие `order-created`, экземпляры Delivery Worker из группы `delivery-workers` читают заказ и имитируют подготовку доставки. Один брокер Kafka в режиме KRaft.
+Orders API публикует событие `order-created`, Delivery Worker читает его в группе `delivery-workers`. Kafka работает в KRaft-режиме. Топик и его параметры применяет контейнер `topic-init` через Admin API.
 
 ## Запуск
 
 ```bash
 cd lab4
-sudo docker compose config --quiet
 sudo docker compose up -d --build
 sudo docker compose ps -a
 ```
@@ -16,21 +15,31 @@ sudo docker compose ps -a
 | Kafka UI | http://localhost:8080 |
 | Orders API | http://localhost:8081 |
 | Delivery 1 | http://localhost:8082 |
-| Delivery 2 (профиль sale) | http://localhost:8083 |
-| Delivery 3 (профиль overflow) | http://localhost:8084 |
+| Delivery 2 (sale) | http://localhost:8083 |
+| Delivery 3 (overflow) | http://localhost:8084 |
 | Prometheus | http://localhost:19094 |
 | Grafana | http://localhost:13004 |
 
-Изменения топика применяет одноразовый контейнер `topic-init` через Admin API. Параметры задаются в Compose и файлах окружения из папки scenarios.
+## Проверка
 
-Стенд с двумя партициями и двумя обработчиками:
+Исходное число партиций — 1. Для увеличения до 2 и запуска второго обработчика:
 
 ```bash
 sudo docker compose --env-file scenarios/sale.env --profile sale up -d
 ```
 
-Для третьего обработчика добавьте `--profile overflow`. При остановке группы для reset offsets остановите именно обработчики, не брокер. Остановка стенда без удаления томов: `sudo docker compose --profile sale --profile overflow stop`.
+Третий обработчик запускается с дополнительным профилем `overflow`. Остановка обработчиков не затрагивает брокер; перед сбросом offset в Kafka UI группа должна быть неактивна.
 
-После увеличения партиций использовалась конфигурация `scenarios/sale.env`. Проверка короткого хранения: `scenarios/expiry.env` (только для тестовых заказов, сообщения удаляются по сроку хранения). Для восстановления параметров примените `sale.env` снова.
+Короткий retention задаётся через `scenarios/expiry.env` (только для тестовых сообщений). После опыта нужно вернуть `scenarios/sale.env`:
 
-[Отчёт с результатами всех шести сценариев, мониторингом и скриншотами](report.md).
+```bash
+sudo docker compose --env-file scenarios/sale.env --profile sale up -d topic-init
+```
+
+[Результаты всех шести сценариев, мониторинг и скриншоты](report.md).
+
+Остановка стенда с сохранением томов:
+
+```bash
+sudo docker compose --profile sale --profile overflow stop
+```
