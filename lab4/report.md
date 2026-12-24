@@ -37,7 +37,7 @@ sudo docker compose --env-file scenarios/sale.env --profile sale up -d --build
 
 ![Две партиции в Kafka UI](screenshots/topic-sale.png)
 
-При попытке вернуться к исходному значению командой `sudo docker compose up -d topic-init`. Брокер вернул ошибку:
+Для возврата к исходному значению применена команда `sudo docker compose up -d topic-init`. Брокер вернул ошибку:
 
 ```text
 INVALID_PARTITIONS: The topic order-created currently has 2 partition(s); 1 would not be an increase.
