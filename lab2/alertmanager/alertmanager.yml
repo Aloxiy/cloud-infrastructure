@@ -1,4 +1,3 @@
-cat <<'EOF' > ~/projects/technomarket/lab-2/alertmanager/alertmanager.yml
 route:
   receiver: "webhook"
   group_by: ["alertname"]
@@ -11,4 +10,3 @@ receivers:
     webhook_configs:
       - url: "http://alert-webhook:9000/alert"
         send_resolved: true
-EOF

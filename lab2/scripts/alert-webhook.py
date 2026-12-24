@@ -1,4 +1,3 @@
-cat <<'EOF' > ~/projects/technomarket/lab-2/scripts/alert-webhook.py
 import json
 import logging
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -31,4 +30,3 @@ class Handler(BaseHTTPRequestHandler):
 
 
 HTTPServer(("0.0.0.0", 9000), Handler).serve_forever()
-EOF

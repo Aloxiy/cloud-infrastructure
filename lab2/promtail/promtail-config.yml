@@ -1,4 +1,3 @@
-cat <<'EOF' > ~/projects/technomarket/lab-2/promtail/promtail-config.yml
 server:
   http_listen_port: 9080
   grpc_listen_port: 0
@@ -15,8 +14,11 @@ scrape_configs:
       - host: unix:///var/run/docker.sock
         refresh_interval: 5s
     relabel_configs:
-      - source_labels: ["__meta_docker_container_name"]
-        regex: "/(.*)"
+      - source_labels: ["__meta_docker_container_label_com_docker_compose_project", "__meta_docker_container_label_com_docker_compose_service"]
+        separator: ";"
+        regex: "technomarket-lab2;orders-api"
+        action: keep
+      - source_labels: ["__meta_docker_container_label_com_docker_compose_service"]
         target_label: "container"
       - source_labels: ["__meta_docker_container_log_stream"]
         target_label: "stream"
@@ -28,4 +30,3 @@ scrape_configs:
             trace_id: trace_id
       - labels:
           level:
-EOF

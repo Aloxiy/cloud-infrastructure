@@ -1,9 +1,7 @@
-cat <<'EOF' > ~/projects/technomarket/lab-2/app/main.py
 import asyncio
 import logging
 import os
 import time
-from datetime import datetime, timezone
 
 import httpx
 import structlog
@@ -78,8 +76,7 @@ CATALOG = [
 ]
 
 app = FastAPI()
-os.environ.setdefault("OTEL_PYTHON_FASTAPI_EXCLUDED_URLS", "/metrics,/health")
-FastAPIInstrumentor.instrument_app(app)
+FastAPIInstrumentor.instrument_app(app, excluded_urls="/metrics,/health")
 
 
 @app.middleware("http")
@@ -175,4 +172,3 @@ async def index():
       <button onclick="fetch('/api/orders/load', {method:'POST'}).then(r=>r.text()).then(t=>alert(t))">Нагрузка</button>
     </body></html>
     """
-EOF

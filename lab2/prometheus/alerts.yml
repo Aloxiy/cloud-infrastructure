@@ -1,13 +1,9 @@
-cat <<'EOF' > ~/projects/technomarket/lab-2/prometheus/alerts.yml
 groups:
   - name: orders-api
     rules:
       - alert: OrdersHighErrorRate
         expr: |
-          sum(rate(http_requests_total{job="orders-api", status="5xx"}[5m]))
-          /
-          sum(rate(http_requests_total{job="orders-api", handler!="/metrics", handler!="/health"}[5m]))
-          > 0.05
+          (sum(rate(http_requests_total{job="orders-api",status="5xx"}[5m])) or vector(0)) / clamp_min(sum(rate(http_requests_total{job="orders-api",handler!="/metrics",handler!="/health"}[5m])), 0.000001) > 0.05
         for: 30s
         labels:
           severity: critical
@@ -37,4 +33,3 @@ groups:
         annotations:
           summary: "RPS > 0.5"
           description: "Интенсивность запросов к orders-api превысила 0.5 rps. Возможен всплеск нагрузки или атака."
-EOF

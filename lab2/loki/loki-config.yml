@@ -1,4 +1,3 @@
-cat <<'EOF' > ~/projects/technomarket/lab-2/loki/loki-config.yml
 auth_enabled: false
 
 server:
@@ -33,4 +32,3 @@ limits_config:
 
 analytics:
   reporting_enabled: false
-EOF
