@@ -32,6 +32,8 @@ curl -X PUT 'http://localhost:9200/technomarket-logs-000001/_settings' \
   -H 'Content-Type: application/json' -d '{"index":{"number_of_replicas":0}}'
 ```
 
+В Kibana создана диаграмма Lens по полю `level`. Воспроизвести data view и диаграмму можно импортом [сохранённых объектов](kibana/visualization.ndjson) в Stack Management → Saved Objects. Для исходных логов используйте временной диапазон 24.12.2026 23:40–25.12.2026 00:00 UTC.
+
 ## Rollover
 
 ```bash

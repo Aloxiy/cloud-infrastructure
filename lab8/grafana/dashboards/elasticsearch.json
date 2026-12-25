@@ -177,7 +177,7 @@
       },
       "targets": [
         {
-          "expr": "sum(elasticsearch_indices_docs{index=~\"technomarket-logs-.*\"})",
+          "expr": "sum(elasticsearch_indices_docs_primary{index=~\"technomarket-logs-.*\"})",
           "legendFormat": "Логи",
           "refId": "A"
         }
@@ -215,7 +215,7 @@
       },
       "targets": [
         {
-          "expr": "sum(elasticsearch_indices_store_size_bytes{index=~\"technomarket-logs-.*\"})",
+          "expr": "sum(elasticsearch_indices_store_size_bytes_primary{index=~\"technomarket-logs-.*\"})",
           "legendFormat": "Размер",
           "refId": "A"
         }
