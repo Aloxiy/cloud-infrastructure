@@ -44,9 +44,9 @@
       ],
       "parameters": {
         "promptType": "define",
-        "text": "={{ 'Evaluate only verified tool observations: ' + JSON.stringify($json.evidence) + '. Recommend READY if stock_ok and services_ok are true; otherwise HOLD. First word READY or HOLD, then mention sellable_units/required_units and any service issues. /no_think' }}",
+        "text": "={{ 'Verified recommendation: ' + (($json.evidence.get_stock.stock_ok && $json.evidence.get_service_health.services_ok) ? 'READY' : 'HOLD') + '. Start with exactly that recommendation. Explain the inventory numbers and any service problems in one or two sentences. Evidence: ' + JSON.stringify($json.evidence) + ' /no_think' }}",
         "options": {
-          "systemMessage": "You are a sale readiness assistant. The workflow obtains all three required tool results for you, under the skill. Use the supplied facts, never invent figures. If data is missing use attached MCP tools to verify it. If stock_ok and services_ok are both true: READY. If either is false: HOLD. Missing data: REVIEW. First word READY, HOLD or REVIEW. Then a short explanation based on evidence. Do not execute the sale. /no_think",
+          "systemMessage": "You explain a verified sale readiness recommendation for staff. The workflow obtains three MCP results, and computes the readiness rule from their flags. Use only these observations. Begin with the provided recommendation, never list alternative labels. Explain sellable versus required inventory and any unhealthy service, using the supplied numbers. If evidence is missing, use the attached MCP tools to check it or respond REVIEW. Do not start a sale. /no_think",
           "maxIterations": 7,
           "returnIntermediateSteps": true
         }
