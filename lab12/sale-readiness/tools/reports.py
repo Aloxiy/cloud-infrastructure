@@ -11,6 +11,12 @@ CHECKS = Counter("sale_checks_total", "Saved readiness checks", ["decision"])
 LAST = Gauge("sale_last_duration_seconds", "Duration of last saved check")
 for decision in ("ready", "hold", "review"):
     CHECKS.labels(decision)
+# Restore counters from saved executions after restarting the report service.
+for path in sorted(ROOT.glob("*.json"), key=lambda p: int(p.stem) if p.stem.isdigit() else -1):
+    if path.stem.isdigit():
+        saved = json.loads(path.read_text())
+        CHECKS.labels(saved["decision"]).inc()
+        LAST.set(saved["duration_seconds"])
 
 def find_dict(value, field):
     if isinstance(value, str):
@@ -56,8 +62,8 @@ def validate(payload):
         expected = "ready" if (evidence["get_stock"]["stock_ok"] and
                                evidence["get_service_health"]["services_ok"]) else "hold"
     model = str(payload.get("model_output", "")).strip()
-    match = re.match(r"^(?:\*\*)?(READY|HOLD|REVIEW)\b", model, flags=re.I)
-    decision = match.group(1).lower() if match else "review"
+    labels = {s.lower() for s in re.findall(r"\b(READY|HOLD|REVIEW)\b", model, flags=re.I)}
+    decision = next(iter(labels)) if len(labels) == 1 else "review"
     if decision != expected:
         decision = "review"
     return dict(campaign_id=cid, decision=decision, expected=expected,
