@@ -63,11 +63,11 @@ def validate(payload):
                                evidence["get_service_health"]["services_ok"]) else "hold"
     model = str(payload.get("model_output", "")).strip()
     labels = {s.lower() for s in re.findall(r"\b(READY|HOLD|REVIEW)\b", model, flags=re.I)}
-    decision = next(iter(labels)) if len(labels) == 1 else "review"
-    if decision != expected:
-        decision = "review"
+    model_status = next(iter(labels)) if len(labels) == 1 else "review"
+    # A failed deterministic check always blocks a campaign, regardless of the LLM.
+    decision = "hold" if expected == "hold" else ("ready" if expected == "ready" and model_status == "ready" else "review")
     return dict(campaign_id=cid, decision=decision, expected=expected,
-                model_output=model, tool_evidence=evidence,
+                model_status=model_status, model_output=model, tool_evidence=evidence,
                 duration_seconds=round(float(payload["duration_seconds"]), 3),
                 execution_id=str(payload["execution_id"]),
                 source="synthetic campaign snapshot", action="recommendation only")

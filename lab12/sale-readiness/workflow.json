@@ -1,7 +1,6 @@
 {
-  "name": "Technomarket - Sale readiness",
   "id": "TM12SaleReadiness",
-  "active": false,
+  "name": "Technomarket - Sale readiness",
   "nodes": [
     {
       "id": "c1250000-0000-4000-8000-000000000001",
@@ -363,5 +362,6 @@
     "executionOrder": "v1",
     "timezone": "Europe/Moscow",
     "executionTimeout": 600
-  }
+  },
+  "active": false
 }
