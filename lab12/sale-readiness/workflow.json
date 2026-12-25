@@ -39,14 +39,14 @@
       "type": "@n8n/n8n-nodes-langchain.agent",
       "typeVersion": 2.2,
       "position": [
-        480,
+        1130,
         0
       ],
       "parameters": {
         "promptType": "define",
-        "text": "={{ 'Check campaign_id ' + $json.campaign_id + '. Call get_campaign, get_stock, get_service_health with campaign_id ' + $json.campaign_id + '. Return recommendation. /no_think' }}",
+        "text": "={{ 'Evaluate only verified tool observations: ' + JSON.stringify($json.evidence) + '. Recommend READY if stock_ok and services_ok are true; otherwise HOLD. First word READY or HOLD, then mention sellable_units/required_units and any service issues. /no_think' }}",
         "options": {
-          "systemMessage": "You are a sale readiness assistant. No changes or publication. Use all THREE tools, get_campaign, get_stock and get_service_health, with exactly the provided campaign_id. Use only returned data. READY if stock_ok=true and services_ok=true. HOLD if either is false. REVIEW if anything is missing. First line must be READY, HOLD or REVIEW. Then a short English explanation listing sellable/required units and service issues. Do not invent numbers. /no_think",
+          "systemMessage": "You are a sale readiness assistant. The workflow obtains all three required tool results for you, under the skill. Use the supplied facts, never invent figures. If data is missing use attached MCP tools to verify it. If stock_ok and services_ok are both true: READY. If either is false: HOLD. Missing data: REVIEW. First word READY, HOLD or REVIEW. Then a short explanation based on evidence. Do not execute the sale. /no_think",
           "maxIterations": 7,
           "returnIntermediateSteps": true
         }
@@ -59,15 +59,15 @@
       "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
       "typeVersion": 1,
       "position": [
-        340,
-        280
+        1000,
+        270
       ],
       "parameters": {
         "model": "qwen3:1.7b",
         "options": {
           "temperature": 0,
           "think": false,
-          "numPredict": 160,
+          "numPredict": 100,
           "numThread": 2,
           "numCtx": 4096
         }
@@ -85,8 +85,8 @@
       "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
       "typeVersion": 1.2,
       "position": [
-        540,
-        280
+        1200,
+        270
       ],
       "parameters": {
         "serverTransport": "httpStreamable",
@@ -106,8 +106,8 @@
       "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
       "typeVersion": 1.2,
       "position": [
-        770,
-        280
+        1420,
+        270
       ],
       "parameters": {
         "serverTransport": "httpStreamable",
@@ -126,11 +126,11 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        840,
+        1480,
         0
       ],
       "parameters": {
-        "jsCode": "const req=$('Validate request').first().json; return [{json:{campaign_id:req.campaign_id,execution_id:$execution.id,model_output:$json.output ?? $json.error ?? '',steps:$json.intermediateSteps ?? [],duration_seconds:(Date.now()-req.started)/1000}}];"
+        "jsCode": "const req=$('Validate request').first().json; const evidence=$('Collect evidence').first().json.evidence; return [{json:{campaign_id:req.campaign_id,execution_id:$execution.id,model_output:$json.output ?? $json.error ?? '',steps:$json.intermediateSteps ?? [],tool_results:evidence,duration_seconds:(Date.now()-req.started)/1000}}];"
       }
     },
     {
@@ -139,7 +139,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1080,
+        1710,
         0
       ],
       "parameters": {
@@ -151,6 +151,88 @@
         "options": {
           "timeout": 30000
         }
+      }
+    },
+    {
+      "id": "c1250000-0000-4000-8000-000000000009",
+      "name": "Get campaign",
+      "type": "@n8n/n8n-nodes-langchain.mcpClient",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "serverTransport": "httpStreamable",
+        "endpointUrl": "http://mcp-stock:8000/mcp",
+        "authentication": "none",
+        "options": {},
+        "tool": {
+          "__rl": true,
+          "mode": "list",
+          "value": "get_campaign"
+        },
+        "inputMode": "json",
+        "jsonInput": "={{ { campaign_id: $('Validate request').first().json.campaign_id } }}"
+      }
+    },
+    {
+      "id": "c1250000-0000-4000-8000-000000000010",
+      "name": "Get inventory",
+      "type": "@n8n/n8n-nodes-langchain.mcpClient",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "serverTransport": "httpStreamable",
+        "endpointUrl": "http://mcp-stock:8000/mcp",
+        "authentication": "none",
+        "options": {},
+        "tool": {
+          "__rl": true,
+          "mode": "list",
+          "value": "get_stock"
+        },
+        "inputMode": "json",
+        "jsonInput": "={{ { campaign_id: $('Validate request').first().json.campaign_id } }}"
+      }
+    },
+    {
+      "id": "c1250000-0000-4000-8000-000000000011",
+      "name": "Get service health",
+      "type": "@n8n/n8n-nodes-langchain.mcpClient",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "serverTransport": "httpStreamable",
+        "endpointUrl": "http://mcp-health:8000/mcp",
+        "authentication": "none",
+        "options": {},
+        "tool": {
+          "__rl": true,
+          "mode": "list",
+          "value": "get_service_health"
+        },
+        "inputMode": "json",
+        "jsonInput": "={{ { campaign_id: $('Validate request').first().json.campaign_id } }}"
+      }
+    },
+    {
+      "id": "c1250000-0000-4000-8000-000000000012",
+      "name": "Collect evidence",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1000,
+        -150
+      ],
+      "parameters": {
+        "jsCode": "function unpack(x){let d=x.structuredContent ?? x.content?.[0]?.text ?? x; if(typeof d==='string') d=JSON.parse(d); return d;} const evidence={get_campaign:unpack($('Get campaign').first().json),get_stock:unpack($('Get inventory').first().json),get_service_health:unpack($('Get service health').first().json)}; const cid=$('Validate request').first().json.campaign_id; for(const r of Object.values(evidence)) if(r.campaign_id!==cid) throw new Error('Missing or mismatched MCP observation'); return [{json:{evidence}}];"
       }
     }
   ],
@@ -170,7 +252,7 @@
       "main": [
         [
           {
-            "node": "Readiness agent",
+            "node": "Get campaign",
             "type": "main",
             "index": 0
           }
@@ -227,6 +309,50 @@
           {
             "node": "Readiness agent",
             "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get campaign": {
+      "main": [
+        [
+          {
+            "node": "Get inventory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get inventory": {
+      "main": [
+        [
+          {
+            "node": "Get service health",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get service health": {
+      "main": [
+        [
+          {
+            "node": "Collect evidence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect evidence": {
+      "main": [
+        [
+          {
+            "node": "Readiness agent",
+            "type": "main",
             "index": 0
           }
         ]

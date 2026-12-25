@@ -36,6 +36,12 @@ def validate(payload):
     cid = payload["campaign_id"]
     trace = payload.get("steps", [])
     evidence = {}
+    for name, field in (("get_campaign", "required_units"),
+                        ("get_stock", "stock_ok"),
+                        ("get_service_health", "services_ok")):
+        observation = find_dict(payload.get("tool_results", {}).get(name), field)
+        if observation and observation.get("campaign_id") == cid:
+            evidence[name] = observation
     for step in trace:
         tool = str(step.get("action", {}).get("tool", ""))
         for name, field in (("get_campaign", "required_units"),
@@ -50,7 +56,7 @@ def validate(payload):
         expected = "ready" if (evidence["get_stock"]["stock_ok"] and
                                evidence["get_service_health"]["services_ok"]) else "hold"
     model = str(payload.get("model_output", "")).strip()
-    match = re.match(r"^(READY|HOLD|REVIEW)\b", model, flags=re.I)
+    match = re.match(r"^(?:\*\*)?(READY|HOLD|REVIEW)\b", model, flags=re.I)
     decision = match.group(1).lower() if match else "review"
     if decision != expected:
         decision = "review"
