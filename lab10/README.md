@@ -34,7 +34,13 @@ sudo docker compose ps
 
 ## Подготовка раннеров
 
-После настройки SSO и запуска GitLab создать в локальном контейнере временный API-токен пользователя root со scopes `api, create_runner` и сохранить значение в `runtime/root-token`. Не публиковать его.
+После настройки SSO и запуска GitLab создать в локальном контейнере временный API-токен пользователя root со scopes `api, create_runner` и сохранить значение в `runtime/root-token`. Это делается один раз через Rails runner, поскольку до регистрации раннеров нужен API-доступ. Не публиковать токен.
+
+```bash
+umask 077
+sudo docker compose exec -T gitlab gitlab-rails runner \
+  "u=User.find_by_username('root'); t=u.personal_access_tokens.create!(name:'lab10-bootstrap',scopes:[:api,:create_runner],expires_at:2.days.from_now); puts t.token" > runtime/root-token
+```
 
 ```bash
 python3 scripts/enroll.py
@@ -44,7 +50,12 @@ python3 scripts/enroll.py publish
 sudo docker compose --profile ci exec -T k3s kubectl get pods -n lab10-ci -w
 ```
 
-Для публикации в локальный registry Docker-демон учебной VM должен доверять `runtime/certs/lab.crt` (файл `/etc/docker/certs.d/registry.tm-lab.test/ca.crt`). Конфиги раннеров генерируются из шаблонов с токенами локального GitLab. Kubeconfig хранится только в runtime.
+Для публикации в локальный registry Docker-демон учебной VM должен доверять `runtime/certs/lab.crt`:
+
+```bash
+sudo install -D -m644 runtime/certs/lab.crt /etc/docker/certs.d/registry.tm-lab.test/ca.crt
+```
+ Конфиги раннеров генерируются из шаблонов с токенами локального GitLab. Kubeconfig хранится только в runtime.
 
 ## Единый вход и проверка nginx
 
@@ -79,4 +90,29 @@ Nginx отдаёт `stub_status` во внутренней сети, nginx-prome
 
 Prometheus обнаружил таргет nginx в состоянии UP, все три правила успешно вычислялись. Пороговые значения учебные; для рабочей установки их нужно подобрать под обычную нагрузку.
 
-На VM с 4 ГБ оперативной памяти проверки SSO и мониторинга проводились до запуска Kubernetes. После получения скриншотов остановил Keycloak, Grafana и сбор метрик, чтобы освободить память для CI. Конфигурация позволяет запустить их одновременно при достаточном объёме RAM.
+На VM с 4 ГБ оперативной памяти проверки SSO и мониторинга проводились до запуска Kubernetes. После получения скриншотов остановил Keycloak, Grafana и сбор метрик, чтобы освободить память для CI. Для одновременной работы всех компонентов желательно больше памяти. После остановки CI можно вернуть основную систему командами `sudo docker compose --profile ci stop k3s runner-static runner-dynamic`, `sudo docker compose up -d` и `sudo docker compose restart nginx`.
+
+## Результаты CI/CD
+
+В GitLab создан закрытый проект `root/technomarket-orders` и зарегистрированы два проектных раннера. [Конфигурация pipeline](.gitlab-ci.yml), [Docker runner](runners/static.toml), [Kubernetes runner](runners/dynamic.toml). K3s запускается в отдельном контейнере только для лабораторной; `setup-k3s.sh` создаёт namespace, сохраняет локальный kubeconfig и загружает образ с зависимостями для smoke test.
+
+На первом запуске smoke test упал: DNS внутри пода не позволял обратиться к PyPI. Для повторяемости собрал [образ с зависимостями](service/Dockerfile.ci) и загрузил его в k3s перед pipeline. В smoke test не используется Jaeger из второй лабы: в финальном запуске отключил семплирование трассировок. Код API при этом не менял.
+
+Финальный pipeline №3, коммит `8113d955`, завершился за 68 секунд:
+
+| Job | Runner | Результат | Время |
+|---|---|---|---:|
+| syntax | dynamic-k8s | Passed | 32,9 с |
+| smoke | dynamic-k8s | Passed | 34,0 с |
+| publish | static-docker | Passed | 33,9 с |
+
+Обе задачи проверки шли одновременно. Во время них `kubectl get pods -n lab10-ci` показал два пода в состоянии Running (2/2), после завершения namespace был пуст. Docker runner продолжал работать тем же контейнером, пока Kubernetes удалял рабочие поды.
+
+- [Пайплайн в процессе](screenshots/pipeline-running.png)
+- [Результат pipeline](screenshots/pipeline-success.png), [jobs с тегами](screenshots/pipeline-runners.png)
+- [Вывод kubectl во время и после CI](screenshots/pods-lifecycle.png); [исходный вывод во время](screenshots/pods-running.txt), [после](screenshots/pods-after.txt)
+- [Smoke test](screenshots/dynamic-job.png), [публикация образа](screenshots/registry-publish.png)
+
+Встроенный registry через API показал новый тег `registry.tm-lab.test/root/technomarket-orders:8113d955`. Изоляция динамических задач полезна для независимых проверок и пиков нагрузки; статический runner остаётся доступным между сборками, позволяет использовать кэш Docker и удобен для публикации образов. Для динамического варианта при первом запуске заметна задержка загрузки образов; если образы и зависимости уже на узле, она меньше. На одном учебном узле проверил параллельность и удаление подов, а не масштабирование кластера на несколько машин.
+
+Подробный [отчёт](report.md).

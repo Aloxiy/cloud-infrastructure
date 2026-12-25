@@ -15,3 +15,8 @@ docker compose --profile ci exec -T k3s kubectl get namespace lab10-ci >/dev/nul
 docker compose --profile ci exec -T k3s cat /etc/rancher/k3s/k3s.yaml |
   sed 's/127.0.0.1:6443/k3s:6443/' > runtime/dynamic/kubeconfig
 chmod 600 runtime/dynamic/kubeconfig
+
+# Preload test dependencies so the smoke job does not contact PyPI.
+docker build -f service/Dockerfile.ci -t technomarket/lab10-ci:1 service
+docker save technomarket/lab10-ci:1 |
+  docker compose --profile ci exec -T k3s ctr -n k8s.io images import -
