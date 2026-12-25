@@ -1,0 +1,241 @@
+{
+  "name": "Technomarket - Sale readiness",
+  "id": "TM12SaleReadiness",
+  "active": false,
+  "nodes": [
+    {
+      "id": "c1250000-0000-4000-8000-000000000001",
+      "name": "Sale request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "sale-readiness",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "webhookId": "c1250000-0000-4000-8000-000000000100"
+    },
+    {
+      "id": "c1250000-0000-4000-8000-000000000002",
+      "name": "Validate request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const body=$json.body ?? $json; const id=body.campaign_id; if(!['TM-WINTER-01','TM-WINTER-02'].includes(id)) throw new Error('Unknown campaign ID'); return [{json:{campaign_id:id,started:Date.now()}}];"
+      }
+    },
+    {
+      "id": "c1250000-0000-4000-8000-000000000003",
+      "name": "Readiness agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ 'Check campaign_id ' + $json.campaign_id + '. Call get_campaign, get_stock, get_service_health with campaign_id ' + $json.campaign_id + '. Return recommendation. /no_think' }}",
+        "options": {
+          "systemMessage": "You are a sale readiness assistant. No changes or publication. Use all THREE tools, get_campaign, get_stock and get_service_health, with exactly the provided campaign_id. Use only returned data. READY if stock_ok=true and services_ok=true. HOLD if either is false. REVIEW if anything is missing. First line must be READY, HOLD or REVIEW. Then a short English explanation listing sellable/required units and service issues. Do not invent numbers. /no_think",
+          "maxIterations": 7,
+          "returnIntermediateSteps": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "c1250000-0000-4000-8000-000000000004",
+      "name": "Qwen local",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        340,
+        280
+      ],
+      "parameters": {
+        "model": "qwen3:1.7b",
+        "options": {
+          "temperature": 0,
+          "think": false,
+          "numPredict": 160,
+          "numThread": 2,
+          "numCtx": 4096
+        }
+      },
+      "credentials": {
+        "ollamaApi": {
+          "id": "TM12OllamaLocal001",
+          "name": "Local Ollama"
+        }
+      }
+    },
+    {
+      "id": "c1250000-0000-4000-8000-000000000005",
+      "name": "Inventory MCP",
+      "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
+      "typeVersion": 1.2,
+      "position": [
+        540,
+        280
+      ],
+      "parameters": {
+        "serverTransport": "httpStreamable",
+        "endpointUrl": "http://mcp-stock:8000/mcp",
+        "authentication": "none",
+        "options": {},
+        "include": "selected",
+        "includeTools": [
+          "get_campaign",
+          "get_stock"
+        ]
+      }
+    },
+    {
+      "id": "c1250000-0000-4000-8000-000000000006",
+      "name": "Service health MCP",
+      "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
+      "typeVersion": 1.2,
+      "position": [
+        770,
+        280
+      ],
+      "parameters": {
+        "serverTransport": "httpStreamable",
+        "endpointUrl": "http://mcp-health:8000/mcp",
+        "authentication": "none",
+        "options": {},
+        "include": "selected",
+        "includeTools": [
+          "get_service_health"
+        ]
+      }
+    },
+    {
+      "id": "c1250000-0000-4000-8000-000000000007",
+      "name": "Prepare report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        840,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const req=$('Validate request').first().json; return [{json:{campaign_id:req.campaign_id,execution_id:$execution.id,model_output:$json.output ?? $json.error ?? '',steps:$json.intermediateSteps ?? [],duration_seconds:(Date.now()-req.started)/1000}}];"
+      }
+    },
+    {
+      "id": "c1250000-0000-4000-8000-000000000008",
+      "name": "Save recommendation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1080,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://reports:8000/reports",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {
+          "timeout": 30000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Sale request": {
+      "main": [
+        [
+          {
+            "node": "Validate request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate request": {
+      "main": [
+        [
+          {
+            "node": "Readiness agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Readiness agent": {
+      "main": [
+        [
+          {
+            "node": "Prepare report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare report": {
+      "main": [
+        [
+          {
+            "node": "Save recommendation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Qwen local": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Readiness agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Inventory MCP": {
+      "ai_tool": [
+        [
+          {
+            "node": "Readiness agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Service health MCP": {
+      "ai_tool": [
+        [
+          {
+            "node": "Readiness agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Moscow",
+    "executionTimeout": 600
+  }
+}
