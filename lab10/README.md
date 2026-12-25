@@ -42,7 +42,10 @@ sudo docker compose exec -T gitlab gitlab-rails runner \
   "u=User.find_by_username('root'); t=u.personal_access_tokens.create!(name:'lab10-bootstrap',scopes:[:api,:create_runner],expires_at:2.days.from_now); puts t.token" > runtime/root-token
 ```
 
+Для публикации в локальный registry Docker-демон учебной VM сначала должен доверять `runtime/certs/lab.crt`:
+
 ```bash
+sudo install -D -m644 runtime/certs/lab.crt /etc/docker/certs.d/registry.tm-lab.test/ca.crt
 python3 scripts/enroll.py
 sudo bash scripts/setup-k3s.sh
 sudo docker compose --profile ci up -d runner-static runner-dynamic
@@ -50,12 +53,7 @@ python3 scripts/enroll.py publish
 sudo docker compose --profile ci exec -T k3s kubectl get pods -n lab10-ci -w
 ```
 
-Для публикации в локальный registry Docker-демон учебной VM должен доверять `runtime/certs/lab.crt`:
-
-```bash
-sudo install -D -m644 runtime/certs/lab.crt /etc/docker/certs.d/registry.tm-lab.test/ca.crt
-```
- Конфиги раннеров генерируются из шаблонов с токенами локального GitLab. Kubeconfig хранится только в runtime.
+Конфиги раннеров генерируются из шаблонов с токенами локального GitLab. Kubeconfig хранится только в runtime.
 
 ## Единый вход и проверка nginx
 
@@ -75,6 +73,14 @@ Realm `technomarket` объединяет учётные записи коман
 | `/admin` извне разрешённого IP | 403, [скриншот](screenshots/nginx-admin-denied.png) |
 | `/admin` с разрешённого IP без входа в GitLab | 404 от GitLab (ограничение nginx пройдено, прав на админку всё ещё нет) |
 | 12 одновременных запросов к странице входа | 4 с кодом 200, 8 с кодом 429 |
+
+Для повторения проверок (из каталога lab10):
+
+```bash
+curl -I http://gitlab.tm-lab.test
+curl --cacert runtime/certs/lab.crt -o /dev/null -s -w '%{http_code}\n' https://gitlab.tm-lab.test/admin
+seq 1 12 | xargs -P 12 -I{} curl --cacert runtime/certs/lab.crt -s -o /dev/null -w '%{http_code}\n' https://gitlab.tm-lab.test/users/sign_in | sort | uniq -c
+```
 
 Административную часть имеет смысл ограничить отдельной доверенной сетью, чтобы уменьшить число доступных снаружи административных маршрутов. Rate limit снижает частоту запросов при переборе паролей; он не заменяет MFA и саму аутентификацию.
 
@@ -114,5 +120,7 @@ Prometheus обнаружил таргет nginx в состоянии UP, вс�
 - [Smoke test](screenshots/dynamic-job.png), [публикация образа](screenshots/registry-publish.png)
 
 Встроенный registry через API показал новый тег `registry.tm-lab.test/root/technomarket-orders:8113d955`. Изоляция динамических задач полезна для независимых проверок и пиков нагрузки; статический runner остаётся доступным между сборками, позволяет использовать кэш Docker и удобен для публикации образов. Для динамического варианта при первом запуске заметна задержка загрузки образов; если образы и зависимости уже на узле, она меньше. На одном учебном узле проверил параллельность и удаление подов, а не масштабирование кластера на несколько машин.
+
+После демонстрации остановить стенд без удаления томов: `sudo docker compose --profile ci stop -t 60`.
 
 Подробный [отчёт](report.md).
